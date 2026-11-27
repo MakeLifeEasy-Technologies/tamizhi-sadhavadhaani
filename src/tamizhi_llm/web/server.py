@@ -12,6 +12,7 @@ from typing import Any
 from tamizhi_llm.config import AppConfig
 from tamizhi_llm.data.accounts import AccountStore
 from tamizhi_llm.data.conversations import ConversationStore
+from tamizhi_llm.data.thirukkural import answer_thirukkural_request
 from tamizhi_llm.inference.local_gguf import LocalGGUFChatClient
 from tamizhi_llm.tokenization.character import CharacterTokenizer
 from tamizhi_llm.training.trainer import train
@@ -93,6 +94,13 @@ class LocalModelService:
                 *history,
             ]
             yield self._sse("conversation", {"conversation_id": conversation_id})
+            kural_answer = answer_thirukkural_request(message)
+            if kural_answer is not None:
+                self.conversations.append(user_id, conversation_id, "assistant", kural_answer)
+                yield self._sse("token", {"text": kural_answer})
+                yield self._sse("done", {"conversation_id": conversation_id})
+                return
+
             answer_parts: list[str] = []
             saved = False
             try:
