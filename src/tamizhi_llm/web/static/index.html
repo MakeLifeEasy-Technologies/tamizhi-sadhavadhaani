@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tamizhi · Tamil text workspace</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="auth-screen" id="auth-screen">
+    <form class="auth-card" id="auth-form">
+      <div class="brand"><span class="brand-mark">த</span><span>Tamizhi</span></div>
+      <p class="eyebrow" id="auth-eyebrow">YOUR PRIVATE TAMIL AI WORKSPACE</p>
+      <h1 id="auth-title">Welcome back</h1>
+      <p class="auth-copy" id="auth-copy">Sign in to continue to your conversations.</p>
+      <label class="field-label" for="auth-username">Username</label>
+      <input id="auth-username" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+      <div id="signup-name-row" class="hidden">
+        <label class="field-label" for="auth-display-name">Display name</label>
+        <input id="auth-display-name" name="display_name" autocomplete="name" maxlength="80">
+      </div>
+      <label class="field-label" for="auth-password">Password</label>
+      <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="10" required>
+      <p class="auth-error hidden" id="auth-error" role="alert"></p>
+      <button class="auth-submit" id="auth-submit">Sign in</button>
+      <p class="auth-switch" id="auth-switch-row">New here? <button type="button" id="auth-switch">Create an account</button></p>
+    </form>
+  </main>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">த</span><span>Tamizhi</span></div>
+      <button class="new-chat" id="new-chat"><span>＋</span> New chat</button>
+      <div class="side-label">WORKSPACE</div>
+      <button class="side-link active" data-view="chat"><span>◌</span> Chat</button>
+      <button class="side-link" data-view="train"><span>⌁</span> Train model</button>
+      <div class="side-label">HISTORY</div>
+      <div class="history-list" id="history-list" aria-label="Saved conversations"></div>
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-note">Tamil · English · Tanglish<br>Conversations saved on this server.</div>
+      <button class="profile" id="profile-open" type="button" aria-label="Open profile">
+        <div class="avatar" id="profile-avatar">த</div><div><strong id="profile-name">Profile</strong><small id="profile-handle">Signed in</small></div><span class="dots">•••</span>
+      </button>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark">த</span> Tamizhi</div>
+        <div class="model-picker"><span class="status-dot" id="model-dot"></span><span id="model-label">Qwen3 · checking</span><span class="chevron">⌄</span></div>
+        <div class="topbar-right"><span class="local-tag">LOCAL MODEL</span><button class="icon-button" title="Settings">⚙</button></div>
+      </header>
+
+      <section class="view chat-view" id="chat-view">
+        <div class="conversation" id="conversation">
+          <div class="welcome" id="welcome">
+            <div class="welcome-symbol">த</div>
+            <p class="eyebrow">YOUR TAMIL AI WORKSPACE</p>
+            <h1>வணக்கம். <span>How can I help?</span></h1>
+            <p class="welcome-copy">Chat in Tamil, English, or Tanglish. Ask for transliteration between Tamil script and Tanglish, and continue conversations from the history panel.</p>
+            <div class="suggestions">
+              <button class="suggestion" data-prompt="Vanakkam! Tamil la pesalama?">Vanakkam! Tamil la pesalama?<small>Try a Tanglish prompt</small></button>
+              <button class="suggestion" data-prompt="இந்த வாக்கியத்தை Tanglish-ல் எழுதவும்: வணக்கம், எப்படி இருக்கிறீர்கள்?">இந்த வாக்கியத்தை Tanglish-ல் எழுதவும்<small>Try transliteration</small></button>
+            </div>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <form class="composer" id="chat-form">
+            <textarea id="message-input" rows="1" placeholder="Message in Tamil, English, or Tanglish…" aria-label="Message"></textarea>
+            <div class="composer-bottom"><span class="composer-hint">Tamil or English · Enter to send</span><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
+          </form>
+          <p class="disclaimer">AI responses can be wrong. Verify important information.</p>
+        </div>
+      </section>
+
+      <section class="view train-view hidden" id="train-view">
+        <div class="train-content">
+          <div class="train-icon">⌁</div>
+          <p class="eyebrow">MODEL WORKSPACE</p>
+          <h1>Train your model</h1>
+          <p class="welcome-copy">Start a training run using the prepared Tamil text in your project. Training can take a while, especially on a CPU.</p>
+          <div class="data-card"><div class="data-icon">▤</div><div class="data-details"><strong>Training corpus</strong><span>data/processed/train.txt</span></div><span class="file-state" id="data-state">Checking…</span></div>
+          <label class="field-label" for="steps-input">Training steps</label>
+          <div class="steps-row"><input id="steps-input" type="number" min="1" max="100000" value="10"><span>10 is a quick check. Increase this for a longer run.</span></div>
+          <button class="start-training" id="start-training" disabled>Start training <span>→</span></button>
+          <div class="training-status" id="training-status"><span class="status-dot"></span><span id="training-message">Ready when you are</span></div>
+          <progress class="training-progress hidden" id="training-progress" value="0" max="100" aria-label="Training progress"></progress>
+          <div class="training-note"><strong>What happens?</strong><p>This optional experiment trains a small next-character model and saves <code>checkpoints/latest.pt</code>. Chat uses the configured instruction model shown above.</p></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog class="profile-dialog" id="profile-dialog">
+    <form id="profile-form" class="profile-card">
+      <button class="dialog-close" id="profile-close" type="button" aria-label="Close">×</button>
+      <p class="eyebrow">YOUR ACCOUNT</p>
+      <h2>Profile</h2>
+      <label class="field-label" for="profile-username">Username</label>
+      <input id="profile-username" readonly>
+      <label class="field-label" for="profile-display-name">Display name</label>
+      <input id="profile-display-name" maxlength="80" required>
+      <div class="profile-actions"><button class="auth-submit" type="submit" id="profile-save">Save profile</button><button class="signout-button" type="button" id="sign-out">Sign out</button></div>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

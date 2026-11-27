@@ -1,0 +1,77 @@
+# Tamizhi LLM
+
+A beginner-friendly, modular starting point for building a Tamil-focused language model with PyTorch. The layout separates the model, tokenizer, data pipeline, training, evaluation, and inference so each part can grow independently.
+
+> This repository is a project skeleton, not a pretrained model. You will need to source and prepare appropriately licensed Tamil data, train a tokenizer, and run training before it can generate useful Tamil text.
+
+## Quick start
+
+Requires Python 3.10+ and a PyTorch build suited to your machine (CPU, CUDA, or another supported accelerator).
+
+```bash
+python -m venv .venv
+source .venv/bin/activate           # Windows: .venv\Scripts\activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m tamizhi_llm --help
+```
+
+The default configuration is at `configs/small.json`. Start with a small model and a modest, cleaned dataset before increasing model size or adding distributed training.
+
+For the full step-by-step data import and training workflow, see [USER_GUIDE.md](USER_GUIDE.md).
+For downloading public article pages from browser URLs with `curl`, see the web article section in the user guide.
+To open the local chat and training interface, follow [section 8 of the user guide](USER_GUIDE.md#8-open-the-local-chat-and-training-screen).
+For the required identity-proxy and network boundary before any public deployment, see [docs/deployment.md](docs/deployment.md).
+
+## Add Tamil books and train
+
+Keep original books under `data/raw/books/` (the folder is ignored by Git). The importer supports PDF, DOCX, TXT, Markdown, HTML, and EPUB, including files in subfolders. Only use books you have the right to process and train on.
+
+```bash
+python -m pip install -e '.[documents]'
+python -m tamizhi_llm extract
+```
+
+This writes extracted sections to `data/interim/corpus.txt` and records source filenames in a matching manifest. Review the result for page numbers, headers, broken character encoding, and extraction mistakes before using it. Image-only scanned PDFs need OCR first. Unsupported types are reported and skipped. Existing output is protected; use `--append` or `--overwrite` to choose what to do. You can also place your own cleaned UTF-8 corpus directly in `data/processed/train.txt`.
+
+With at least two source books, split by whole source file so sections from one book cannot leak into both sets:
+
+```bash
+python -m tamizhi_llm split-data --validation-ratio 0.05
+python -m tamizhi_llm train-tokenizer --text data/processed/train.txt
+python -m tamizhi_llm train --steps 10
+```
+
+Splitting creates `data/processed/train.txt` and `data/processed/validation.txt` and will not replace existing files unless you pass `--overwrite`. The tokenizer is trained only on the training split. During training, the configured validation file is used to report validation loss.
+
+The character tokenizer is a baseline for learning the workflow. The model saves to `checkpoints/latest.pt`; it is not automatically resumed or ready for useful generation yet.
+
+## Project map
+
+```text
+configs/                  Model and run configuration
+data/                     Local raw, interim, and processed data (not committed)
+docs/                     Data, training, and scaling notes
+scripts/                  Small command-line workflow helpers
+src/tamizhi_llm/
+  cli.py                  Beginner-facing command line
+  config.py               Typed configuration loading
+  data/                   Dataset and batching boundaries
+  tokenization/           Tokenizer interface and later implementations
+  models/                 PyTorch model components
+  training/               Training loop and scalable backend boundary
+  evaluation/              Evaluation entry points and metrics
+  inference/              Text generation interface
+  utils/                  Shared device and reproducibility helpers
+```
+
+## Suggested first milestones
+
+1. Choose and document Tamil text sources, licenses, and filtering rules.
+2. Review and clean the extracted corpus; keep validation documents separate.
+3. Run a tiny training experiment and inspect the loss and generated samples.
+4. Replace the character tokenizer with a trained subword tokenizer.
+5. Add validation, checkpoint resume, and reproducible run metadata.
+6. Scale deliberately: gradient accumulation and mixed precision first, then distributed data parallel when multiple GPUs are available.
+
+See [docs/data.md](docs/data.md), [docs/training.md](docs/training.md), and [docs/scaling.md](docs/scaling.md).
