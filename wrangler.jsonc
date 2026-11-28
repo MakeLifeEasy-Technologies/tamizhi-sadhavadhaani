@@ -20,8 +20,8 @@
 		]
 	},
 	"vars": {
-		"SUPABASE_URL": "",
-		"SUPABASE_PUBLISHABLE_KEY": ""
+		"SUPABASE_URL": "https://mvlzjfibumjtjulliehn.supabase.co",
+		"SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Jfo3C8G-5NnbHehvD5Li7Q_WkfdXtjr"
 	},
 	"ai": {
 		"binding": "AI"
