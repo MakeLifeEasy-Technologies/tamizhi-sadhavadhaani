@@ -8,6 +8,7 @@ const sendButton = $('#send-button');
 const toast = $('#toast');
 const historyList = $('#history-list');
 let activeConversationId = null;
+let attachedDocuments = [];
 let authMode = 'local';
 let authView = 'login';
 
@@ -104,11 +105,11 @@ function setView(view) {
   });
 }
 
-function addMessage(role, text) {
+function addMessage(role, text, { allowDownload = false } = {}) {
   welcome.classList.add('hidden');
   const row = document.createElement('div');
   row.className = `message ${role}`;
-  if (role === 'assistant') {
+  if (role === 'assistant' && allowDownload) {
     const avatar = document.createElement('div');
     avatar.className = 'message-avatar';
     avatar.textContent = 'த';
@@ -118,24 +119,96 @@ function addMessage(role, text) {
   bubble.className = 'bubble';
   bubble.textContent = text;
   row.append(bubble);
+  if (role === 'assistant') {
+    const downloadButton = document.createElement('button');
+    downloadButton.className = 'artifact-download';
+    downloadButton.type = 'button';
+    downloadButton.textContent = 'Download .md';
+    downloadButton.hidden = !text;
+    downloadButton.addEventListener('click', () => downloadArtifact(bubble.textContent));
+    row.append(downloadButton);
+    bubble.downloadButton = downloadButton;
+  }
   conversation.append(row);
   conversation.scrollTop = conversation.scrollHeight;
   return bubble;
 }
 
+function downloadArtifact(text) {
+  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'tamizhi-response.md';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderAttachments() {
+  const list = $('#attachment-list');
+  list.replaceChildren();
+  list.classList.toggle('hidden', !attachedDocuments.length);
+  attachedDocuments.forEach((attachedDocument, index) => {
+    const chip = document.createElement('div');
+    chip.className = 'attachment-chip';
+    const name = document.createElement('span');
+    name.textContent = attachedDocument.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${attachedDocument.name}`);
+    remove.addEventListener('click', () => {
+      attachedDocuments.splice(index, 1);
+      renderAttachments();
+    });
+    chip.append(name, remove);
+    list.append(chip);
+  });
+}
+
+async function uploadDocuments(files) {
+  for (const file of files) {
+    if (attachedDocuments.length >= 3) {
+      notify('Attach up to 3 documents per message.');
+      break;
+    }
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const response = await fetch('/api/documents/extract', { method: 'POST', body: formData });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || `Could not read ${file.name}`);
+      if (attachedDocuments.some((item) => item.name === data.name && item.text === data.text)) {
+        notify(`${data.name} is already attached.`);
+        continue;
+      }
+      attachedDocuments.push(data);
+      renderAttachments();
+      if (data.truncated) notify(`${data.name}: only the first 20,000 characters will be used.`);
+    } catch (error) {
+      notify(error.message);
+    }
+  }
+}
+
 async function sendMessage(text) {
   const message = text.trim();
   if (!message) return;
-  addMessage('user', message);
+  const allowDownload = /\b(download|export|save as|markdown file|\.md)\b/i.test(message);
+  const documents = attachedDocuments.slice();
+  const visibleMessage = documents.length
+    ? `${message}\n\nAttached: ${documents.map((document) => document.name).join(', ')}`
+    : message;
+  addMessage('user', visibleMessage);
   input.value = '';
   input.style.height = 'auto';
   sendButton.disabled = true;
-  const responseBubble = addMessage('assistant', '');
+  const responseBubble = addMessage('assistant', '', { allowDownload });
   try {
     const response = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, conversation_id: activeConversationId }),
+      body: JSON.stringify({ message, conversation_id: activeConversationId, documents }),
     });
     if (!response.ok) {
       const data = await response.json();
@@ -164,6 +237,9 @@ async function sendMessage(text) {
         throw new Error(payload.message || 'The model request failed.');
       } else if (eventName === 'done') {
         completed = true;
+        if (responseBubble.downloadButton && responseBubble.textContent.trim()) {
+          responseBubble.downloadButton.hidden = false;
+        }
       }
     };
     while (true) {
@@ -185,6 +261,8 @@ async function sendMessage(text) {
       : error.message;
     notify(error.message);
   } finally {
+    attachedDocuments = [];
+    renderAttachments();
     await refreshConversations();
     sendButton.disabled = false;
     input.focus();
@@ -264,6 +342,8 @@ async function loadConversation(id) {
     clearMessages();
     welcome.classList.add('hidden');
     data.messages.forEach((message) => addMessage(message.role, message.content));
+    attachedDocuments = [];
+    renderAttachments();
     setView('chat');
     await refreshConversations();
   } catch (error) {
@@ -291,6 +371,8 @@ async function deleteConversation(id) {
 document.querySelectorAll('.side-link').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
 $('#new-chat').addEventListener('click', () => {
   activeConversationId = null;
+  attachedDocuments = [];
+  renderAttachments();
   clearMessages();
   welcome.classList.remove('hidden');
   setView('chat');
@@ -310,6 +392,11 @@ input.addEventListener('input', () => {
   input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
 });
 document.querySelectorAll('.suggestion').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
+$('#attach-button').addEventListener('click', () => $('#document-input').click());
+$('#document-input').addEventListener('change', async (event) => {
+  await uploadDocuments([...event.target.files]);
+  event.target.value = '';
+});
 $('#profile-open').addEventListener('click', () => $('#profile-dialog').showModal());
 $('#profile-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#profile-form').addEventListener('submit', async (event) => {

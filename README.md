@@ -56,6 +56,13 @@ print(result["messages"][-1].content)
 For custom state, branching, and workflow nodes, build a graph directly with
 `langgraph` and use the same model and tools.
 
+In the chat screen, **Attach** accepts text, Markdown, HTML, PDF, DOCX, and EPUB
+files (up to 8 MB each, three per message). Text is extracted locally and saved with
+that conversation, so later turns can retrieve relevant excerpts without another
+upload. Deleting the conversation deletes its attached text. On macOS, scanned PDFs are OCRed locally with Apple Vision, including Tamil
+and English. Elsewhere, convert scans to searchable PDFs before uploading. Use **Download .md** under an assistant
+response to save that response as a Markdown artifact.
+
 ## Add Tamil books and train
 
 Keep original books under `data/raw/books/` (the folder is ignored by Git). The importer supports PDF, DOCX, TXT, Markdown, HTML, and EPUB, including files in subfolders. Only use books you have the right to process and train on.
@@ -65,7 +72,7 @@ python -m pip install -e '.[documents]'
 python -m tamizhi_llm extract
 ```
 
-This writes extracted sections to `data/interim/corpus.txt` and records source filenames in a matching manifest. Review the result for page numbers, headers, broken character encoding, and extraction mistakes before using it. Image-only scanned PDFs need OCR first. Unsupported types are reported and skipped. Existing output is protected; use `--append` or `--overwrite` to choose what to do. You can also place your own cleaned UTF-8 corpus directly in `data/processed/train.txt`.
+This writes extracted sections to `data/interim/corpus.txt` and records source filenames in a matching manifest. Review the result for page numbers, headers, broken character encoding, and extraction mistakes before using it. On macOS, image-only PDF pages can be OCRed locally with Apple Vision when the web or documents extra is installed. On other systems, OCR scanned PDFs before importing. Unsupported types are reported and skipped. Existing output is protected; use `--append` or `--overwrite` to choose what to do. You can also place your own cleaned UTF-8 corpus directly in `data/processed/train.txt`.
 
 With at least two source books, split by whole source file so sections from one book cannot leak into both sets:
 

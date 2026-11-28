@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3">
+  <link rel="stylesheet" href="/static/styles.css?v=4">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
@@ -64,8 +64,9 @@
         </div>
         <div class="composer-wrap">
           <form class="composer" id="chat-form">
+            <div class="attachment-list hidden" id="attachment-list" aria-live="polite"></div>
             <textarea id="message-input" rows="1" placeholder="Message in Tamil, English, or Tanglish…" aria-label="Message"></textarea>
-            <div class="composer-bottom"><span class="composer-hint">Tamil or English · Enter to send</span><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
+            <div class="composer-bottom"><div class="composer-tools"><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".txt,.md,.markdown,.html,.htm,.pdf,.docx,.epub" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
           </form>
           <p class="disclaimer">AI responses can be wrong. Verify important information.</p>
         </div>
@@ -101,6 +102,6 @@
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

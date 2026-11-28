@@ -70,6 +70,50 @@ class ConversationStore:
         self._write(user_id, conversation)
         return conversation
 
+    def add_documents(
+        self,
+        user_id: str,
+        conversation_id: str,
+        documents: list[dict[str, str]],
+        *,
+        max_documents: int = 10,
+        max_characters: int = 200_000,
+    ) -> dict[str, Any]:
+        """Persist extracted attachments with a conversation, deduplicating identical files."""
+        conversation = self.get(user_id, conversation_id)
+        if conversation is None:
+            raise KeyError(conversation_id)
+        saved_documents = conversation.setdefault("documents", [])
+        saved_hashes = {item["sha256"] for item in saved_documents}
+        total_characters = sum(len(item["text"]) for item in saved_documents)
+        for document in documents:
+            content = document["text"]
+            digest = hashlib.sha256(
+                (document["name"] + "\0" + content).encode("utf-8")
+            ).hexdigest()
+            if digest in saved_hashes:
+                continue
+            if len(saved_documents) >= max_documents:
+                raise ValueError(
+                    f"A chat can keep at most {max_documents} attached documents. Start a new chat to add more."
+                )
+            if total_characters + len(content) > max_characters:
+                raise ValueError(
+                    "A chat can keep up to 200,000 characters of attached text. Start a new chat to add more."
+                )
+            saved_documents.append(
+                {
+                    "name": document["name"],
+                    "text": content,
+                    "sha256": digest,
+                    "added_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            saved_hashes.add(digest)
+            total_characters += len(content)
+        self._write(user_id, conversation)
+        return conversation
+
     def list(self, user_id: str) -> list[dict[str, Any]]:
         directory = self._user_directory(user_id)
         conversations = []

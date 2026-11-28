@@ -32,6 +32,52 @@ def _clean(text: str) -> str:
     return re.sub(r"\n{2,}", "\n", text).strip()
 
 
+def _ocr_pdf(path: Path, extracted_pages: list[str]) -> list[str]:
+    """Recognize scanned PDF pages locally with macOS Vision when available."""
+    try:
+        import pymupdf
+        from ocrmac import ocrmac
+        from PIL import Image
+    except ImportError as exc:
+        import sys
+
+        install_hint = (
+            "Install OCR support with `python -m pip install -e '.[web]'`."
+            if sys.platform == "darwin"
+            else "Run OCR on the PDF with a local OCR app, then upload the searchable PDF."
+        )
+        raise RuntimeError(
+            f"This PDF appears to be scanned. {install_hint}"
+        ) from exc
+
+    pages = extracted_pages.copy()
+    scanned_pages = 0
+    with pymupdf.open(path) as document:
+        for page_number, page in enumerate(document):
+            if len(pages[page_number].strip()) >= 20:
+                continue
+            scanned_pages += 1
+            if scanned_pages > 40:
+                raise RuntimeError(
+                    "This PDF has more than 40 scanned pages. Split it into smaller files and retry."
+                )
+            pixmap = page.get_pixmap(dpi=160, alpha=False)
+            image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+            try:
+                results = ocrmac.OCR(
+                    image,
+                    recognition_level="accurate",
+                    language_preference=["ta-IN", "en-US"],
+                ).recognize()
+            except Exception as exc:
+                raise RuntimeError(
+                    "macOS Vision could not OCR this PDF in Tamil and English. "
+                    "Check the supported languages for this macOS version."
+                ) from exc
+            pages[page_number] = "\n".join(result[0] for result in results)
+    return pages
+
+
 def _extract(path: Path) -> list[str]:
     suffix = path.suffix.lower()
     if suffix in {".txt", ".md", ".markdown"}:
@@ -43,7 +89,10 @@ def _extract(path: Path) -> list[str]:
             from pypdf import PdfReader
         except ImportError as exc:
             raise RuntimeError("PDF support needs: python -m pip install -e '.[documents]'") from exc
-        return [(page.extract_text() or "") for page in PdfReader(str(path)).pages]
+        pages = [(page.extract_text() or "") for page in PdfReader(str(path)).pages]
+        if any(len(page.strip()) < 20 for page in pages):
+            return _ocr_pdf(path, pages)
+        return pages
     if suffix == ".docx":
         try:
             from docx import Document
@@ -92,7 +141,8 @@ def extract_documents(
 
     if not extracted:
         raise ValueError(
-            "No text could be extracted. Scanned PDFs need OCR; check that supported files contain text."
+            "No text could be extracted, even after available OCR. Check that supported files "
+            "contain readable text and that scanned pages are clear."
         )
 
     destination = Path(output_file)

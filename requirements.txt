@@ -2,5 +2,8 @@ torch>=2.1
 numpy>=1.26
 fastapi>=0.110
 uvicorn[standard]>=0.29
+python-multipart>=0.0.9
 pypdf>=4.2
 python-docx>=1.1
+PyMuPDF>=1.24
+ocrmac>=1.0.1; sys_platform == "darwin"
