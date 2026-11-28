@@ -182,6 +182,147 @@ function documentContext(documents) {
     : "";
 }
 
+async function persistConversation(env, user, conversationId, isNewConversation, payload, documents, answer) {
+  const now = new Date().toISOString();
+  const title = payload.message.trim().replace(/\s+/g, " ").slice(0, 80) || "New chat";
+  const statements = [];
+  if (isNewConversation) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO conversations (id, user_id, title, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(conversationId, user.id, title, now, now));
+  } else {
+    statements.push(env.DB.prepare(
+      "UPDATE conversations SET updated_at = ? WHERE id = ? AND user_id = ?",
+    ).bind(now, conversationId, user.id));
+  }
+  statements.push(
+    env.DB.prepare(
+      `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
+       VALUES (?, ?, ?, 'user', ?, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      conversationId,
+      user.id,
+      payload.message.trim(),
+      JSON.stringify(documents.map(({ name }) => ({ name }))),
+      now,
+    ),
+    env.DB.prepare(
+      `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
+       VALUES (?, ?, ?, 'assistant', ?, '[]', ?)`,
+    ).bind(crypto.randomUUID(), conversationId, user.id, answer, now),
+  );
+  await env.DB.batch(statements);
+}
+
+function streamChatResponse(modelStream, context) {
+  const reader = modelStream.getReader();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let cancelled = false;
+
+  const body = new ReadableStream({
+    async start(controller) {
+      const sendEvent = (name, data) => {
+        controller.enqueue(encoder.encode(serverSentEvent(name, data)));
+      };
+      let pending = "";
+      let answer = "";
+
+      const consumeModelEvent = (block) => {
+        let eventName = "message";
+        const dataLines = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) return;
+
+        const data = dataLines.join("\n");
+        if (data === "[DONE]") return;
+        const payload = JSON.parse(data);
+        if (eventName === "error" || payload.error) {
+          throw new Error("Workers AI returned a streaming error.");
+        }
+
+        const text = typeof payload.response === "string"
+          ? payload.response
+          : typeof payload.choices?.[0]?.delta?.content === "string"
+            ? payload.choices[0].delta.content
+            : "";
+        if (text) {
+          answer += text;
+          sendEvent("token", { text });
+        }
+      };
+
+      sendEvent("conversation", { conversation_id: context.conversationId });
+      try {
+        let done = false;
+        while (!done && !cancelled) {
+          const chunk = await reader.read();
+          if (cancelled) return;
+          pending += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
+          let boundary;
+          while ((boundary = pending.match(/\r?\n\r?\n/))) {
+            const index = boundary.index;
+            consumeModelEvent(pending.slice(0, index));
+            pending = pending.slice(index + boundary[0].length);
+          }
+          done = chunk.done;
+        }
+        if (pending.trim()) consumeModelEvent(pending);
+        if (cancelled) return;
+        if (!answer.trim()) throw new Error("Workers AI returned an empty response.");
+
+        if (context.user) {
+          try {
+            await persistConversation(
+              context.env,
+              context.user,
+              context.conversationId,
+              context.isNewConversation,
+              context.payload,
+              context.documents,
+              answer,
+            );
+          } catch (error) {
+            console.error("Conversation persistence failed", error);
+            sendEvent("error", { message: "The response could not be saved to your account." });
+            controller.close();
+            return;
+          }
+        }
+        if (cancelled) return;
+        sendEvent("done", { conversation_id: context.conversationId });
+        controller.close();
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Workers AI streaming failed", error);
+        const message = error?.message === "Workers AI returned an empty response."
+          ? error.message
+          : "Workers AI could not complete the request. Please try again.";
+        sendEvent("error", { message });
+        controller.close();
+      } finally {
+        reader.releaseLock();
+      }
+    },
+    async cancel(reason) {
+      cancelled = true;
+      await reader.cancel(reason);
+    },
+  });
+
+  return new Response(body, {
+    headers: {
+      "Cache-Control": "no-cache, no-transform",
+      "Content-Type": "text/event-stream; charset=utf-8",
+    },
+  });
+}
+
 async function handleChat(request, env, user) {
   let payload;
   try {
@@ -233,6 +374,7 @@ async function handleChat(request, env, user) {
       max_completion_tokens: 1_024,
       temperature: 0.6,
       reasoning_effort: "low",
+      stream: true,
     });
   } catch (error) {
     console.error("Workers AI inference failed", error);
@@ -242,63 +384,18 @@ async function handleChat(request, env, user) {
     );
   }
 
-  const answer =
-    typeof result?.response === "string"
-      ? result.response.trim()
-      : result?.choices?.[0]?.message?.content?.trim();
-  if (!answer) {
-    console.error("Workers AI returned no text response", result);
-    return jsonResponse({ detail: "Workers AI returned an empty response." }, 502);
+  if (!result || typeof result.getReader !== "function") {
+    console.error("Workers AI did not return a readable response stream");
+    return jsonResponse({ detail: "Workers AI could not start a streamed response." }, 502);
   }
 
-  if (user) {
-    const now = new Date().toISOString();
-    const title = payload.message.trim().replace(/\s+/g, " ").slice(0, 80) || "New chat";
-    const statements = [];
-    if (isNewConversation) {
-      statements.push(env.DB.prepare(
-        `INSERT INTO conversations (id, user_id, title, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).bind(conversationId, user.id, title, now, now));
-    } else {
-      statements.push(env.DB.prepare(
-        "UPDATE conversations SET updated_at = ? WHERE id = ? AND user_id = ?",
-      ).bind(now, conversationId, user.id));
-    }
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
-         VALUES (?, ?, ?, 'user', ?, ?, ?)`,
-      ).bind(
-        crypto.randomUUID(),
-        conversationId,
-        user.id,
-        payload.message.trim(),
-        JSON.stringify(documents.map(({ name }) => ({ name }))),
-        now,
-      ),
-      env.DB.prepare(
-        `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
-         VALUES (?, ?, ?, 'assistant', ?, '[]', ?)`,
-      ).bind(crypto.randomUUID(), conversationId, user.id, answer, now),
-    );
-    try {
-      await env.DB.batch(statements);
-    } catch (error) {
-      console.error("Conversation persistence failed", error);
-      return jsonResponse({ detail: "The response could not be saved to your account." }, 503);
-    }
-  }
-
-  const body =
-    serverSentEvent("conversation", { conversation_id: conversationId }) +
-    serverSentEvent("token", { text: answer }) +
-    serverSentEvent("done", { conversation_id: conversationId });
-  return new Response(body, {
-    headers: {
-      "Cache-Control": "no-cache",
-      "Content-Type": "text/event-stream; charset=utf-8",
-    },
+  return streamChatResponse(result, {
+    env,
+    user,
+    conversationId,
+    isNewConversation,
+    payload,
+    documents,
   });
 }
 

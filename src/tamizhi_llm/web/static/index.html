@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=6">
+  <link rel="stylesheet" href="/static/styles.css?v=7">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
@@ -57,7 +57,7 @@
       <header class="topbar">
         <div class="mobile-brand"><span class="brand-mark">த</span> Tamizhi</div>
         <div class="model-picker"><span class="status-dot" id="model-dot"></span><span id="model-label">Tamizhi AI · checking</span></div>
-        <div class="topbar-right"><button class="account-action" id="account-action" type="button">Sign in</button><span class="local-tag">LOCAL MODEL</span></div>
+        <div class="topbar-right"><button class="conversation-download hidden" id="download-conversation" type="button" aria-label="Download conversation as Markdown">Download .md</button><button class="account-action" id="account-action" type="button">Sign in</button><span class="local-tag">LOCAL MODEL</span></div>
       </header>
 
       <section class="view chat-view" id="chat-view">
@@ -121,6 +121,6 @@
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

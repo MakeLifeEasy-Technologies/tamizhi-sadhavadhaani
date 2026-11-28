@@ -300,45 +300,54 @@ function setView(view) {
   document.querySelectorAll('.side-link').forEach((button) => {
     button.classList.toggle('active', button.dataset.view === view);
   });
+  updateConversationDownloadButton();
 }
 
-function addMessage(role, text, { allowDownload = false } = {}) {
+function addMessage(role, text) {
   welcome.classList.add('hidden');
   const row = document.createElement('div');
   row.className = `message ${role}`;
-  if (role === 'assistant' && allowDownload) {
-    const avatar = document.createElement('div');
-    avatar.className = 'message-avatar';
-    avatar.textContent = 'த';
-    row.append(avatar);
-  }
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   bubble.textContent = text;
   row.append(bubble);
-  if (role === 'assistant') {
-    const downloadButton = document.createElement('button');
-    downloadButton.className = 'artifact-download';
-    downloadButton.type = 'button';
-    downloadButton.textContent = 'Download .md';
-    downloadButton.hidden = !text;
-    downloadButton.addEventListener('click', () => downloadArtifact(bubble.textContent));
-    row.append(downloadButton);
-    bubble.downloadButton = downloadButton;
-  }
   conversation.append(row);
   conversation.scrollTop = conversation.scrollHeight;
   return bubble;
 }
 
-function downloadArtifact(text) {
+function downloadArtifact(text, filename) {
   const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'tamizhi-response.md';
+  link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function updateConversationDownloadButton() {
+  const hasAssistantResponse = !chatView.classList.contains('hidden')
+    && [...conversation.querySelectorAll('.message.assistant .bubble')]
+      .some((bubble) => bubble.textContent.trim());
+  $('#download-conversation').classList.toggle('hidden', !hasAssistantResponse);
+}
+
+function downloadConversation() {
+  const entries = [...conversation.querySelectorAll('.message')].map((row) => {
+    const bubble = row.querySelector('.bubble');
+    const text = bubble?.textContent.trim();
+    if (!text) return '';
+    const role = row.classList.contains('user') ? 'You' : 'Tamizhi AI';
+    return `## ${role}\n\n${text}`;
+  }).filter(Boolean);
+  if (!entries.length) return;
+
+  const firstUserMessage = conversation.querySelector('.message.user .bubble')?.textContent.trim();
+  const title = firstUserMessage?.replace(/\s+/g, ' ').slice(0, 60) || 'Tamizhi conversation';
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  const filename = `${slug || `conversation-${activeConversationId?.slice(0, 8) || 'draft'}`}.md`;
+  downloadArtifact(`# ${title}\n\n${entries.join('\n\n---\n\n')}\n`, filename);
 }
 
 function renderAttachments() {
@@ -416,7 +425,6 @@ async function uploadDocuments(files) {
 async function sendMessage(text) {
   const message = text.trim();
   if (!message) return;
-  const allowDownload = /\b(download|export|save as|markdown file|\.md)\b/i.test(message);
   const documents = attachedDocuments.slice();
   const visibleMessage = documents.length
     ? `${message}\n\nAttached: ${documents.map((document) => document.name).join(', ')}`
@@ -450,7 +458,7 @@ async function sendMessage(text) {
   input.value = '';
   input.style.height = 'auto';
   sendButton.disabled = true;
-  const responseBubble = addMessage('assistant', '', { allowDownload });
+  const responseBubble = addMessage('assistant', '');
   try {
     const response = await apiFetch('/api/chat/stream', {
       method: 'POST',
@@ -501,9 +509,7 @@ async function sendMessage(text) {
           hostedConversation.updated_at = new Date().toISOString();
           saveHostedConversation(hostedConversation);
         }
-        if (responseBubble.downloadButton && responseBubble.textContent.trim()) {
-          responseBubble.downloadButton.hidden = false;
-        }
+        updateConversationDownloadButton();
       }
     };
     while (true) {
@@ -561,6 +567,7 @@ async function refreshStatus() {
 
 function clearMessages() {
   conversation.querySelectorAll('.message').forEach((message) => message.remove());
+  updateConversationDownloadButton();
 }
 
 async function refreshConversations() {
@@ -622,6 +629,7 @@ async function loadConversation(id) {
         : '';
       addMessage(message.role, `${message.content}${attachmentNote}`);
     });
+    updateConversationDownloadButton();
     attachedDocuments = [];
     renderAttachments();
     setView('chat');
@@ -662,6 +670,7 @@ $('#new-chat').addEventListener('click', () => {
   welcome.classList.remove('hidden');
   setView('chat');
 });
+$('#download-conversation').addEventListener('click', downloadConversation);
 $('#chat-form').addEventListener('submit', (event) => {
   event.preventDefault();
   sendMessage(input.value);

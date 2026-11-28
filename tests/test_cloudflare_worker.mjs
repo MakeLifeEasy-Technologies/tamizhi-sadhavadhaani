@@ -162,7 +162,20 @@ function createDatabase() {
   };
 }
 
-function createEnvironment(aiResult = { response: "Vanakkam!" }) {
+function createModelStream(responses) {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      for (const response of responses) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ response })}\n\n`));
+      }
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+}
+
+function createEnvironment(aiResult = "Vanakkam!") {
   const calls = [];
   const assetRequests = [];
   const DB = createDatabase();
@@ -177,14 +190,19 @@ function createEnvironment(aiResult = { response: "Vanakkam!" }) {
       AI: {
         async run(model, options) {
           calls.push({ model, options });
-          return aiResult;
+          if (options.stream) {
+            return aiResult instanceof ReadableStream
+              ? aiResult
+              : createModelStream([aiResult]);
+          }
+          return { response: aiResult };
         },
       },
       ASSETS: {
         async fetch(request) {
           assetRequests.push(new URL(request.url));
           return new Response(
-            '<!doctype html><head></head><body><script src="/static/app.js?v=8"></script></body>',
+            '<!doctype html><head></head><body><script src="/static/app.js?v=9"></script></body>',
           );
         },
       },
@@ -208,20 +226,20 @@ test("serves hosted assets with the Supabase client, app, and document parsers",
   assert.match(html, /TAMIZHI_SUPABASE_URL = "https:\/\/project\.example\.supabase\.co"/);
   assert.match(html, /document-parsers\.bundle\.js/);
   assert.match(html, /supabase-client\.bundle\.js/);
-  assert.match(html, /app\.bundle\.js\?v=8/);
+  assert.match(html, /app\.bundle\.js\?v=9/);
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
 
 test("maps static asset URLs to the Worker asset directory", async () => {
   const { env, assetRequests } = createEnvironment();
   const response = await worker.fetch(
-    new Request("https://ai.example/static/app.bundle.js?v=8"),
+    new Request("https://ai.example/static/app.bundle.js?v=9"),
     env,
   );
 
   assert.equal(response.status, 200);
   assert.equal(assetRequests[0].pathname, "/app.bundle.js");
-  assert.equal(assetRequests[0].search, "?v=8");
+  assert.equal(assetRequests[0].search, "?v=9");
 });
 
 test("rejects API requests without a Supabase bearer token", async () => {
@@ -265,10 +283,62 @@ test("serves guest chat without storing it in D1", async () => {
 
   assert.equal(response.status, 200);
   assert.match(events, /event: conversation\ndata: {"conversation_id":"guest-chat-1"}/);
+  assert.match(events, /event: token\ndata: {"text":"Vanakkam!"}/);
+  assert.equal(calls[0].options.stream, true);
   assert.match(calls[0].options.messages.at(-2).content, /Hello/);
   assert.equal(DB.state.users.size, 0);
   assert.equal(DB.state.conversations.size, 0);
   assert.equal(DB.state.messages.length, 0);
+});
+
+test("forwards model tokens before Workers AI finishes generating", async () => {
+  const encoder = new TextEncoder();
+  let releaseSecondToken;
+  const secondToken = new Promise((resolve) => {
+    releaseSecondToken = resolve;
+  });
+  let waitingForSecondToken;
+  const waiting = new Promise((resolve) => {
+    waitingForSecondToken = resolve;
+  });
+  const modelStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"response":"First"}\n\n'));
+    },
+    async pull(controller) {
+      waitingForSecondToken();
+      await secondToken;
+      controller.enqueue(encoder.encode('data: {"response":" second"}\n\n'));
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  const { env, calls } = createEnvironment(modelStream);
+  const response = await worker.fetch(
+    new Request("https://ai.example/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Say hello" }),
+    }),
+    env,
+  );
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const conversationEvent = await reader.read();
+  assert.match(decoder.decode(conversationEvent.value), /event: conversation/);
+  const firstTokenEvent = await reader.read();
+  assert.match(decoder.decode(firstTokenEvent.value), /event: token\ndata: {"text":"First"}/);
+
+  const nextEventPromise = reader.read();
+  await waiting;
+  releaseSecondToken();
+  const secondTokenEvent = await nextEventPromise;
+
+  assert.match(decoder.decode(secondTokenEvent.value), /event: token\ndata: {"text":" second"}/);
+  const doneEvent = await reader.read();
+  assert.match(decoder.decode(doneEvent.value), /event: done/);
+  assert.equal(calls[0].options.stream, true);
+  assert.equal((await reader.read()).done, true);
 });
 
 test("creates a user row from the verified Supabase identity", async () => {
@@ -299,9 +369,7 @@ test("rejects Supabase JWTs that do not have the authenticated role", async () =
 });
 
 test("persists chat history per user without storing document text", async () => {
-  const { env, calls, DB } = createEnvironment({
-    choices: [{ message: { content: "வணக்கம்!" } }],
-  });
+  const { env, calls, DB } = createEnvironment("வணக்கம்!");
   const token = await createToken();
   const request = await authRequest(
     "https://ai.example/api/chat/stream",
@@ -321,6 +389,7 @@ test("persists chat history per user without storing document text", async () =>
 
   assert.equal(response.status, 200);
   assert.equal(calls[0].model, "@cf/qwen/qwen3.8-27b");
+  assert.equal(calls[0].options.stream, true);
   assert.match(calls[0].options.messages.at(-1).content, /Private reference text/);
   assert.match(events, /event: token\ndata: {"text":"வணக்கம்!"}/);
   assert.equal(DB.state.messages.length, 2);
