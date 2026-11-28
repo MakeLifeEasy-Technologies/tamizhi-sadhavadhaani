@@ -70,3 +70,7 @@ body:not(.signed-in) .app-shell { display: none; }.signed-in .auth-screen { disp
 .toast { position: fixed; z-index: 5; left: 50%; bottom: 24px; max-width: min(90vw, 500px); padding: 10px 15px; border-radius: 8px; background: #292929; color: #fff; font-size: 12px; opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: .18s; }.toast.show { opacity: 1; transform: translate(-50%, 0); }
 @keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 700px) { .sidebar { display: none; }.mobile-brand { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }.mobile-brand .brand-mark { width: 25px; height: 25px; }.topbar { padding: 0 12px; }.model-picker { gap: 6px; padding: 6px 4px; font-size: 11px; }.local-tag { display: none; }.conversation, .composer-wrap { width: calc(100% - 28px); }.conversation { padding-top: 24px; }.welcome h1 { font-size: 25px; }.suggestions { grid-template-columns: 1fr; }.train-view { padding-top: 35px; }.steps-row { align-items: stretch; flex-direction: column; }.steps-row input { width: 100%; } }
+body.hosted-mode .side-link[data-view="train"],
+body.hosted-mode #train-view {
+  display: none;
+}

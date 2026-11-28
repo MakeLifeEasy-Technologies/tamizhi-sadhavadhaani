@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+
+import worker from "../cloudflare/worker.js";
+
+const teamDomain = "https://team.example.cloudflareaccess.com";
+const audience = "test-audience";
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const signingJwk = {
+  ...(await exportJWK(publicKey)),
+  kid: "test-key",
+  alg: "RS256",
+  use: "sig",
+};
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  if (new URL(input).href === `${teamDomain}/cdn-cgi/access/certs`) {
+    return Response.json({ keys: [signingJwk] });
+  }
+  return originalFetch(input, init);
+};
+
+test.after(() => {
+  globalThis.fetch = originalFetch;
+});
+
+async function createToken({ email = "user@example.com", sub = "access-user-1" } = {}) {
+  return new SignJWT({ email, name: "Test User" })
+    .setProtectedHeader({ alg: "RS256", kid: signingJwk.kid })
+    .setSubject(sub)
+    .setIssuer(teamDomain)
+    .setAudience(audience)
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(privateKey);
+}
+
+function createDatabase() {
+  const state = { users: new Map(), conversations: new Map(), messages: [] };
+  const prepare = (sql) => ({
+    bind(...values) {
+      const statement = { sql: sql.replace(/\s+/g, " ").trim(), values };
+      return {
+        ...statement,
+        async run() {
+          return run(statement);
+        },
+        async first() {
+          return first(statement);
+        },
+        async all() {
+          return all(statement);
+        },
+      };
+    },
+  });
+  const run = async ({ sql, values }) => {
+    if (sql.startsWith("INSERT INTO users")) {
+      const [id, email, display_name, created_at, last_login_at] = values;
+      if (!state.users.has(id)) state.users.set(id, { id, email, display_name, created_at, last_login_at });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("UPDATE users SET email = ?") && sql.includes("last_login_at")) {
+      const [email, last_login_at, id] = values;
+      const user = state.users.get(id);
+      if (user) Object.assign(user, { email, last_login_at });
+      return { meta: { changes: user ? 1 : 0 } };
+    }
+    if (sql.startsWith("UPDATE users SET email = ?")) {
+      const [email, id] = values;
+      const user = state.users.get(id);
+      if (user) user.email = email;
+      return { meta: { changes: user ? 1 : 0 } };
+    }
+    if (sql.startsWith("UPDATE users SET display_name = ?")) {
+      const [display_name, id] = values;
+      const user = state.users.get(id);
+      if (user) user.display_name = display_name;
+      return { meta: { changes: user ? 1 : 0 } };
+    }
+    if (sql.startsWith("INSERT INTO conversations")) {
+      const [id, user_id, title, created_at, updated_at] = values;
+      state.conversations.set(id, { id, user_id, title, created_at, updated_at });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("UPDATE conversations SET updated_at")) {
+      const [updated_at, id, user_id] = values;
+      const conversation = state.conversations.get(id);
+      if (conversation?.user_id === user_id) conversation.updated_at = updated_at;
+      return { meta: { changes: conversation?.user_id === user_id ? 1 : 0 } };
+    }
+    if (sql.startsWith("INSERT INTO messages")) {
+      const [id, conversation_id, user_id, content, attachmentsOrDate, maybeDate] = values;
+      const userMessage = sql.includes("'user'");
+      state.messages.push({
+        id,
+        conversation_id,
+        user_id,
+        role: userMessage ? "user" : "assistant",
+        content,
+        attachments_json: userMessage ? attachmentsOrDate : "[]",
+        created_at: userMessage ? maybeDate : attachmentsOrDate,
+      });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("DELETE FROM messages")) {
+      const [conversation_id, user_id] = values;
+      const oldLength = state.messages.length;
+      state.messages = state.messages.filter(
+        (message) => message.conversation_id !== conversation_id || message.user_id !== user_id,
+      );
+      return { meta: { changes: oldLength - state.messages.length } };
+    }
+    if (sql.startsWith("DELETE FROM conversations")) {
+      const [id, user_id] = values;
+      const conversation = state.conversations.get(id);
+      const deleted = conversation?.user_id === user_id;
+      if (deleted) state.conversations.delete(id);
+      return { meta: { changes: deleted ? 1 : 0 } };
+    }
+    throw new Error(`Unsupported test SQL: ${sql}`);
+  };
+  const first = async ({ sql, values }) => {
+    if (sql.includes("FROM users")) return state.users.get(values[0]) || null;
+    if (sql.includes("FROM conversations") && sql.includes("user_id = ?")) {
+      const conversation = state.conversations.get(values[0]);
+      return conversation?.user_id === values[1] ? conversation : null;
+    }
+    if (sql.includes("FROM conversations")) return state.conversations.get(values[0]) || null;
+    throw new Error(`Unsupported test SQL: ${sql}`);
+  };
+  const all = async ({ sql, values }) => {
+    if (sql.includes("FROM conversations")) {
+      return {
+        results: [...state.conversations.values()]
+          .filter((conversation) => conversation.user_id === values[0])
+          .sort((left, right) => right.updated_at.localeCompare(left.updated_at)),
+      };
+    }
+    if (sql.includes("FROM messages")) {
+      const [conversation_id, user_id] = values;
+      const messages = state.messages
+        .filter((message) => message.conversation_id === conversation_id && message.user_id === user_id)
+        .sort((left, right) => left.created_at.localeCompare(right.created_at));
+      if (sql.includes("LIMIT ?")) return { results: messages.slice(-values[2]) };
+      return { results: messages };
+    }
+    throw new Error(`Unsupported test SQL: ${sql}`);
+  };
+  return {
+    state,
+    prepare,
+    async batch(statements) {
+      const results = [];
+      for (const statement of statements) results.push(await run(statement));
+      return results;
+    },
+  };
+}
+
+function createEnvironment(aiResult = { response: "Vanakkam!" }) {
+  const calls = [];
+  const assetRequests = [];
+  const DB = createDatabase();
+  return {
+    calls,
+    assetRequests,
+    DB,
+    env: {
+      ACCESS_TEAM_DOMAIN: teamDomain,
+      ACCESS_AUD: audience,
+      DB,
+      AI: {
+        async run(model, options) {
+          calls.push({ model, options });
+          return aiResult;
+        },
+      },
+      ASSETS: {
+        async fetch(request) {
+          assetRequests.push(new URL(request.url));
+          return new Response(
+            '<!doctype html><head></head><body><script src="/static/app.js?v=6"></script></body>',
+          );
+        },
+      },
+    },
+  };
+}
+
+async function accessRequest(url, init = {}, token) {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Cf-Access-Jwt-Assertion", token);
+  return new Request(url, { ...init, headers });
+}
+
+test("serves hosted assets using the bundled app and document parsers", async () => {
+  const { env } = createEnvironment();
+  const response = await worker.fetch(new Request("https://ai.example/"), env);
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(html, /TAMIZHI_WORKERS_AI = true/);
+  assert.match(html, /document-parsers\.bundle\.js/);
+  assert.match(html, /app\.bundle\.js\?v=6/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+});
+
+test("maps static asset URLs to the Worker asset directory", async () => {
+  const { env, assetRequests } = createEnvironment();
+  const response = await worker.fetch(
+    new Request("https://ai.example/static/app.bundle.js?v=6"),
+    env,
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(assetRequests[0].pathname, "/app.bundle.js");
+  assert.equal(assetRequests[0].search, "?v=6");
+});
+
+test("rejects API requests without a Cloudflare Access JWT", async () => {
+  const { env, calls } = createEnvironment();
+  const response = await worker.fetch(
+    new Request("https://ai.example/api/auth/session"),
+    env,
+  );
+
+  assert.equal(response.status, 401);
+  assert.deepEqual(calls, []);
+});
+
+test("creates a user row from the verified Access identity", async () => {
+  const { env, DB } = createEnvironment();
+  const token = await createToken();
+  const response = await worker.fetch(
+    await accessRequest("https://ai.example/api/auth/session", {}, token),
+    env,
+  );
+  const session = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(session.mode, "access");
+  assert.equal(session.user.email, "user@example.com");
+  assert.equal(DB.state.users.get("access-user-1").display_name, "Test User");
+});
+
+test("persists chat history per user without storing document text", async () => {
+  const { env, calls, DB } = createEnvironment({
+    choices: [{ message: { content: "வணக்கம்!" } }],
+  });
+  const token = await createToken();
+  const request = await accessRequest(
+    "https://ai.example/api/chat/stream",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "Say hello",
+        documents: [{ name: "notes.txt", text: "Private reference text" }],
+      }),
+    },
+    token,
+  );
+  const response = await worker.fetch(request, env);
+  const events = await response.text();
+  const conversationId = JSON.parse(events.match(/event: conversation\ndata: (.+)/)[1]).conversation_id;
+
+  assert.equal(response.status, 200);
+  assert.equal(calls[0].model, "@cf/qwen/qwen3.8-27b");
+  assert.match(calls[0].options.messages.at(-1).content, /Private reference text/);
+  assert.match(events, /event: token\ndata: {"text":"வணக்கம்!"}/);
+  assert.equal(DB.state.messages.length, 2);
+  assert.equal(DB.state.messages[0].content, "Say hello");
+  assert.equal(DB.state.messages[0].attachments_json, '[{"name":"notes.txt"}]');
+  assert.equal(JSON.stringify(DB.state.messages).includes("Private reference text"), false);
+
+  const foreignToken = await createToken({ email: "other@example.com", sub: "access-user-2" });
+  const foreignRequest = await accessRequest(
+    `https://ai.example/api/conversations/${conversationId}`,
+    {},
+    foreignToken,
+  );
+  const foreignResponse = await worker.fetch(foreignRequest, env);
+  assert.equal(foreignResponse.status, 404);
+});
+
+test("rejects blank chat messages before calling Workers AI", async () => {
+  const { env, calls } = createEnvironment();
+  const token = await createToken();
+  const request = await accessRequest(
+    "https://ai.example/api/chat/stream",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "   " }),
+    },
+    token,
+  );
+  const response = await worker.fetch(request, env);
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(calls, []);
+});

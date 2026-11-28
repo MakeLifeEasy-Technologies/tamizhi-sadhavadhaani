@@ -28,6 +28,7 @@ web = [
     "ocrmac>=1.0.1; sys_platform == 'darwin'",
 ]
 local-llm = ["llama-cpp-python>=0.3.16", "huggingface-hub>=0.24"]
+cloudflare = ["boto3>=1.35"]
 agents = ["langchain>=1.0", "langgraph>=1.0"]
 
 [project.scripts]

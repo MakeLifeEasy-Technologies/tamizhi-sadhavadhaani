@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <link rel="stylesheet" href="/static/styles.css?v=5">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
@@ -25,6 +25,16 @@
       <button class="auth-submit" id="auth-submit">Sign in</button>
       <p class="auth-switch" id="auth-switch-row">New here? <button type="button" id="auth-switch">Create an account</button></p>
     </form>
+  </main>
+  <main class="auth-screen hidden" id="access-screen">
+    <div class="auth-card">
+      <div class="brand"><span class="brand-mark">த</span><span>Tamizhi</span></div>
+      <p class="eyebrow">PRIVATE TAMIL AI WORKSPACE</p>
+      <h1>Sign in to Tamizhi</h1>
+      <p class="auth-copy">Sign in or create your account with your email. Cloudflare Access will send you a one-time code; your account is created automatically the first time you sign in.</p>
+      <p class="auth-error hidden" id="access-error" role="alert"></p>
+      <button class="auth-submit" id="access-sign-in" type="button">Continue with email</button>
+    </div>
   </main>
   <div class="app-shell">
     <aside class="sidebar">
@@ -66,7 +76,7 @@
           <form class="composer" id="chat-form">
             <div class="attachment-list hidden" id="attachment-list" aria-live="polite"></div>
             <textarea id="message-input" rows="1" placeholder="Message in Tamil, English, or Tanglish…" aria-label="Message"></textarea>
-            <div class="composer-bottom"><div class="composer-tools"><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".txt,.md,.markdown,.html,.htm,.pdf,.docx,.epub" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
+            <div class="composer-bottom"><div class="composer-tools"><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
           </form>
           <p class="disclaimer">AI responses can be wrong. Verify important information.</p>
         </div>
@@ -92,16 +102,20 @@
   <dialog class="profile-dialog" id="profile-dialog">
     <form id="profile-form" class="profile-card">
       <button class="dialog-close" id="profile-close" type="button" aria-label="Close">×</button>
-      <p class="eyebrow">YOUR ACCOUNT</p>
-      <h2>Profile</h2>
-      <label class="field-label" for="profile-username">Username</label>
-      <input id="profile-username" readonly>
-      <label class="field-label" for="profile-display-name">Display name</label>
-      <input id="profile-display-name" maxlength="80" required>
-      <div class="profile-actions"><button class="auth-submit" type="submit" id="profile-save">Save profile</button><button class="signout-button" type="button" id="sign-out">Sign out</button></div>
+      <p class="eyebrow" id="profile-eyebrow">YOUR ACCOUNT</p>
+      <h2 id="profile-title">Profile</h2>
+      <p class="auth-copy hidden" id="guest-account-message">This free hosted version does not use accounts. Your chats are saved only in this browser. Sign-in, sign-up, and profile editing are not available here.</p>
+      <div id="profile-account-fields">
+        <label class="field-label" for="profile-username">Username</label>
+        <input id="profile-username" readonly>
+        <label class="field-label" for="profile-display-name">Display name</label>
+        <input id="profile-display-name" maxlength="80" required>
+        <div class="profile-actions"><button class="auth-submit" type="submit" id="profile-save">Save profile</button><button class="signout-button" type="button" id="sign-out">Sign out</button></div>
+      </div>
+      <button class="auth-submit hidden" type="button" id="guest-close">Close</button>
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>
