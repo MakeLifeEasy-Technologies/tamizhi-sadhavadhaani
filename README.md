@@ -23,6 +23,39 @@ For downloading public article pages from browser URLs with `curl`, see the web 
 To open the local chat and training interface, follow [section 8 of the user guide](USER_GUIDE.md#8-open-the-local-chat-and-training-screen).
 For the required identity-proxy and network boundary before any public deployment, see [docs/deployment.md](docs/deployment.md).
 
+## Build an agent with tools
+
+Install the optional LangChain and LangGraph integration:
+
+```bash
+python -m pip install -e '.[agents]'
+```
+
+Pass a LangChain-compatible chat model and tools to `tamizhi_llm.agents.create_agent`.
+It returns a LangGraph-backed agent graph, so you can use `invoke`, `stream`, and
+LangGraph persistence features. Choose a chat model that supports tool calling; the
+local Tamizhi `generate()` function is a text generator and does not itself support
+tool calls.
+
+```python
+from langchain_core.tools import tool
+from tamizhi_llm.agents import create_agent
+
+@tool
+def lookup_kural(number: int) -> str:
+    """Look up a Thirukkural by its number."""
+    # Replace with your own lookup implementation.
+    return f"Kural {number}"
+
+# Supply any tool-calling LangChain chat model here.
+agent = create_agent(model, [lookup_kural], system_prompt="You are a helpful Tamil assistant.")
+result = agent.invoke({"messages": [{"role": "user", "content": "Find Kural 1"}]})
+print(result["messages"][-1].content)
+```
+
+For custom state, branching, and workflow nodes, build a graph directly with
+`langgraph` and use the same model and tools.
+
 ## Add Tamil books and train
 
 Keep original books under `data/raw/books/` (the folder is ignored by Git). The importer supports PDF, DOCX, TXT, Markdown, HTML, and EPUB, including files in subfolders. Only use books you have the right to process and train on.
