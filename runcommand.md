@@ -80,3 +80,9 @@ CMAKE_ARGS="-DGGML_METAL=on" .venv/bin/python -m pip install -e '.[local-llm]'
 .venv/bin/python -m tamizhi_llm download-model
 
 .venv/bin/python -m tamizhi_llm serve
+
+
+
+python -m pip install -e '.[web]'
+
+python -m pip install -e '.[web]'
