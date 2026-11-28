@@ -20,8 +20,8 @@
 		]
 	},
 	"vars": {
-		"SUPABASE_URL": "https://YOUR_PROJECT_REF.supabase.co",
-		"SUPABASE_PUBLISHABLE_KEY": "YOUR_PUBLIC_PUBLISHABLE_OR_ANON_KEY"
+		"SUPABASE_URL": "",
+		"SUPABASE_PUBLISHABLE_KEY": ""
 	},
 	"ai": {
 		"binding": "AI"
