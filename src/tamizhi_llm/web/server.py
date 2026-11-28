@@ -65,6 +65,12 @@ class LocalModelService:
             self.conversations.append(user_id, conversation_id, "user", message)
             conversation = self.conversations.get(user_id, conversation_id)
             assert conversation is not None
+            prior_messages = conversation["messages"][:-1]
+            kural_context = any(
+                item["role"] == "assistant"
+                and re.match(r"^\s*(?:\*\*)?திருக்குறள்\s+\d+\s*:", item["content"])
+                for item in prior_messages[-6:]
+            )
             history = [
                 {"role": item["role"], "content": item["content"]}
                 for item in conversation["messages"][-20:]
@@ -94,7 +100,9 @@ class LocalModelService:
                 *history,
             ]
             yield self._sse("conversation", {"conversation_id": conversation_id})
-            kural_answer = answer_thirukkural_request(message)
+            kural_answer = answer_thirukkural_request(
+                message, in_thirukkural_context=kural_context
+            )
             if kural_answer is not None:
                 self.conversations.append(user_id, conversation_id, "assistant", kural_answer)
                 yield self._sse("token", {"text": kural_answer})

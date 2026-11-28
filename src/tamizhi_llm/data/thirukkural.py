@@ -54,9 +54,15 @@ def _load_verses(source: Path) -> dict[int, str]:
     return verses
 
 
-def answer_thirukkural_request(message: str, source_dir: str | Path = "data/raw/books") -> str | None:
-    """Return an exact numbered verse for a Kural request, or None for other prompts."""
-    if not _KURAL_REQUEST.search(message):
+def answer_thirukkural_request(
+    message: str,
+    source_dir: str | Path = "data/raw/books",
+    *,
+    in_thirukkural_context: bool = False,
+) -> str | None:
+    """Return an exact verse for a Kural request, or None for other prompts."""
+    number_only = re.fullmatch(r"\s*[0-9௦-௯]+\s*[?.!]*\s*", message)
+    if not _KURAL_REQUEST.search(message) and not (in_thirukkural_context and number_only):
         return None
 
     number_match = _NUMBER.search(message)
