@@ -18,13 +18,15 @@ if (hostedMode) {
   document.body.classList.add('hosted-mode');
   $('.local-tag').textContent = 'CLOUD AI';
   $('#document-input').accept = '.pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx';
-  $('.sidebar-note').textContent = 'Private chats are saved to your account.';
+  $('#auth-close').classList.remove('hidden');
   $('#auth-username-label').textContent = 'Email';
   $('#auth-username').type = 'email';
   $('#auth-username').name = 'email';
   $('#auth-username').autocomplete = 'email';
   $('#auth-username').removeAttribute('minlength');
   $('#auth-username').removeAttribute('maxlength');
+} else {
+  $('#account-action').classList.add('hidden');
 }
 
 function readHostedConversations() {
@@ -102,8 +104,15 @@ function setAuthView(view) {
   $('#auth-status').classList.add('hidden');
 }
 
+function openAuth(view = 'login') {
+  setAuthView(view);
+  if (hostedMode) document.body.classList.add('auth-open');
+  if (!window.TamizhiSupabase) showAuthError('Account sign-in is not configured yet.');
+}
+
 async function enterSupabaseSession(session) {
   if (!session) throw new Error('Could not establish your sign-in. Please try again.');
+  const previousMode = authMode;
   authMode = 'supabase';
   const response = await apiFetch('/api/auth/session');
   const data = await response.json();
@@ -112,12 +121,24 @@ async function enterSupabaseSession(session) {
   }
   $('#auth-password').value = '';
   $('#auth-password-confirm').value = '';
-  enterApp(data.user, data.mode);
+  enterApp(data.user, data.mode, previousMode);
 }
 
-function enterApp(user, mode) {
+function enterApp(user, mode, previousMode = authMode) {
+  if (
+    hostedMode &&
+    previousMode !== mode &&
+    ['worker', 'supabase'].includes(previousMode) &&
+    ['worker', 'supabase'].includes(mode)
+  ) {
+    activeConversationId = null;
+    attachedDocuments = [];
+    clearMessages();
+    welcome.classList.remove('hidden');
+  }
   authMode = mode;
   document.body.classList.add('signed-in');
+  document.body.classList.remove('auth-open');
   const isGuest = mode === 'worker';
   $('#profile-name').textContent = isGuest ? 'Guest mode' : user.display_name || user.username;
   const managed = mode === 'proxy' || isGuest;
@@ -133,13 +154,18 @@ function enterApp(user, mode) {
   $('#profile-save').classList.toggle('hidden', managed);
   $('#sign-out').classList.toggle('hidden', managed);
   $('#profile-eyebrow').textContent = isGuest ? 'GUEST MODE' : 'YOUR ACCOUNT';
-  $('#profile-title').textContent = isGuest ? 'No account sign-in' : 'Profile';
+  $('#profile-title').textContent = isGuest ? 'Guest session' : 'Profile';
   $('#guest-account-message').classList.toggle('hidden', !isGuest);
+  $('#guest-account-actions').classList.toggle('hidden', !isGuest);
   $('#profile-account-fields').classList.toggle('hidden', isGuest);
   $('#guest-close').classList.toggle('hidden', !isGuest);
+  $('#account-action').textContent = isGuest ? 'Sign in' : 'Account';
+  $('.sidebar-note').textContent = isGuest
+    ? 'Guest chats stay in this browser.'
+    : 'Private chats are saved to your account.';
   $('#profile-open').setAttribute(
     'aria-label',
-    isGuest ? 'Guest mode and chat storage' : 'Open profile',
+    isGuest ? 'Guest session and account options' : 'Open profile',
   );
   refreshStatus();
   refreshConversations();
@@ -149,15 +175,14 @@ async function checkSession() {
   if (hostedMode) {
     const supabase = window.TamizhiSupabase;
     setAuthView('login');
+    enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
     if (!supabase) {
-      showAuthError('Account sign-in is not configured yet.');
       return;
     }
     supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') {
         window.setTimeout(() => {
-          document.body.classList.remove('signed-in');
-          setAuthView('update-password');
+          openAuth('update-password');
         }, 0);
       }
     });
@@ -166,8 +191,9 @@ async function checkSession() {
       if (error) throw error;
       if (data.session) await enterSupabaseSession(data.session);
     } catch (error) {
-      document.body.classList.remove('signed-in');
-      showAuthError(error.message || 'Could not verify your sign-in. Please try again.');
+      console.error('Could not restore the Supabase session', error);
+      enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
+      notify('Could not restore your sign-in; continuing as a guest.');
     }
     return;
   }
@@ -659,6 +685,19 @@ $('#document-input').addEventListener('change', async (event) => {
 $('#profile-open').addEventListener('click', () => $('#profile-dialog').showModal());
 $('#profile-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#guest-close').addEventListener('click', () => $('#profile-dialog').close());
+$('#auth-close').addEventListener('click', () => document.body.classList.remove('auth-open'));
+$('#account-action').addEventListener('click', () => {
+  if (authMode === 'supabase') $('#profile-dialog').showModal();
+  else openAuth('login');
+});
+$('#guest-sign-in').addEventListener('click', () => {
+  $('#profile-dialog').close();
+  openAuth('login');
+});
+$('#guest-sign-up').addEventListener('click', () => {
+  $('#profile-dialog').close();
+  openAuth('signup');
+});
 $('#profile-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try {
@@ -684,6 +723,9 @@ $('#sign-out').addEventListener('click', async () => {
       notify(error.message);
       return;
     }
+    $('#profile-dialog').close();
+    enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
+    return;
   } else {
     await apiFetch('/api/auth/logout', { method: 'POST' });
   }

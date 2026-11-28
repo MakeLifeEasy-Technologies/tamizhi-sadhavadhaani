@@ -42,6 +42,20 @@ function validateChatPayload(payload) {
   if (!Array.isArray(documents) || documents.length > MAX_DOCUMENTS) {
     return `Attach up to ${MAX_DOCUMENTS} documents per message.`;
   }
+  const history = payload.history ?? [];
+  if (
+    !Array.isArray(history) ||
+    history.length > MAX_HISTORY_MESSAGES ||
+    history.some(
+      (message) =>
+        !message ||
+        !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string" ||
+        message.content.length > MAX_MESSAGE_LENGTH,
+    )
+  ) {
+    return `Guest chat history must contain up to ${MAX_HISTORY_MESSAGES} valid messages.`;
+  }
   if (
     documents.some(
       (document) =>
@@ -183,27 +197,29 @@ async function handleChat(request, env, user) {
   const suppliedId = typeof payload.conversation_id === "string" ? payload.conversation_id : "";
   if (suppliedId.length > 128) return jsonResponse({ detail: "Invalid conversation ID." }, 400);
   let conversationId = suppliedId || crypto.randomUUID();
-  let conversation = suppliedId
+  let conversation = user && suppliedId
     ? await env.DB.prepare("SELECT id, title FROM conversations WHERE id = ? AND user_id = ?")
         .bind(suppliedId, user.id).first()
     : null;
   let isNewConversation = !conversation;
-  if (suppliedId && !conversation) {
+  if (user && suppliedId && !conversation) {
     const existing = await env.DB.prepare("SELECT id FROM conversations WHERE id = ?")
       .bind(suppliedId).first();
     if (existing) return jsonResponse({ detail: "Conversation not found." }, 404);
   }
-  const historyRows = conversation
+  const historyRows = user && conversation
     ? await env.DB.prepare(
         `SELECT role, content FROM messages
          WHERE conversation_id = ? AND user_id = ?
          ORDER BY created_at DESC LIMIT ?`,
       ).bind(conversationId, user.id, MAX_HISTORY_MESSAGES).all()
     : { results: [] };
-  const history = (historyRows.results || []).reverse().map((row) => ({
-    role: row.role,
-    content: row.content,
-  }));
+  const history = user
+    ? (historyRows.results || []).reverse().map((row) => ({
+        role: row.role,
+        content: row.content,
+      }))
+    : (payload.history || []).map(({ role, content }) => ({ role, content }));
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
     ...history,
@@ -235,41 +251,43 @@ async function handleChat(request, env, user) {
     return jsonResponse({ detail: "Workers AI returned an empty response." }, 502);
   }
 
-  const now = new Date().toISOString();
-  const title = payload.message.trim().replace(/\s+/g, " ").slice(0, 80) || "New chat";
-  const statements = [];
-  if (isNewConversation) {
-    statements.push(env.DB.prepare(
-      `INSERT INTO conversations (id, user_id, title, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).bind(conversationId, user.id, title, now, now));
-  } else {
-    statements.push(env.DB.prepare(
-      "UPDATE conversations SET updated_at = ? WHERE id = ? AND user_id = ?",
-    ).bind(now, conversationId, user.id));
-  }
-  statements.push(
-    env.DB.prepare(
-      `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
-       VALUES (?, ?, ?, 'user', ?, ?, ?)`,
-    ).bind(
-      crypto.randomUUID(),
-      conversationId,
-      user.id,
-      payload.message.trim(),
-      JSON.stringify(documents.map(({ name }) => ({ name }))),
-      now,
-    ),
-    env.DB.prepare(
-      `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
-       VALUES (?, ?, ?, 'assistant', ?, '[]', ?)`,
-    ).bind(crypto.randomUUID(), conversationId, user.id, answer, now),
-  );
-  try {
-    await env.DB.batch(statements);
-  } catch (error) {
-    console.error("Conversation persistence failed", error);
-    return jsonResponse({ detail: "The response could not be saved to your account." }, 503);
+  if (user) {
+    const now = new Date().toISOString();
+    const title = payload.message.trim().replace(/\s+/g, " ").slice(0, 80) || "New chat";
+    const statements = [];
+    if (isNewConversation) {
+      statements.push(env.DB.prepare(
+        `INSERT INTO conversations (id, user_id, title, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).bind(conversationId, user.id, title, now, now));
+    } else {
+      statements.push(env.DB.prepare(
+        "UPDATE conversations SET updated_at = ? WHERE id = ? AND user_id = ?",
+      ).bind(now, conversationId, user.id));
+    }
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
+         VALUES (?, ?, ?, 'user', ?, ?, ?)`,
+      ).bind(
+        crypto.randomUUID(),
+        conversationId,
+        user.id,
+        payload.message.trim(),
+        JSON.stringify(documents.map(({ name }) => ({ name }))),
+        now,
+      ),
+      env.DB.prepare(
+        `INSERT INTO messages (id, conversation_id, user_id, role, content, attachments_json, created_at)
+         VALUES (?, ?, ?, 'assistant', ?, '[]', ?)`,
+      ).bind(crypto.randomUUID(), conversationId, user.id, answer, now),
+    );
+    try {
+      await env.DB.batch(statements);
+    } catch (error) {
+      console.error("Conversation persistence failed", error);
+      return jsonResponse({ detail: "The response could not be saved to your account." }, 503);
+    }
   }
 
   const body =
@@ -328,6 +346,36 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
+      if (url.pathname === "/api/status") {
+        if (request.method !== "GET") return jsonResponse({ detail: "Method not allowed." }, 405);
+        return jsonResponse({
+          chat_model: "Qwen 3.8 27B (Cloudflare Workers AI)",
+          chat_model_available: true,
+          training_data_ready: false,
+          training: {
+            state: "disabled",
+            message: "Training is not available in this hosted version.",
+            error: null,
+            step: 0,
+            total_steps: 0,
+            loss: null,
+          },
+        });
+      }
+
+      if (
+        url.pathname === "/api/chat/stream" &&
+        request.method === "POST" &&
+        !/^Bearer\s+\S+$/i.test(request.headers.get("Authorization") || "")
+      ) {
+        try {
+          return await handleChat(request, env, null);
+        } catch (error) {
+          console.error("Guest chat request failed", error);
+          return jsonResponse({ detail: "The request could not be completed." }, 500);
+        }
+      }
+
       if (url.pathname === "/api/auth/session" && request.method !== "GET") {
         return jsonResponse({ detail: "Method not allowed." }, 405);
       }
@@ -365,22 +413,6 @@ export default {
             "SELECT id, email, display_name, created_at, last_login_at FROM users WHERE id = ?",
           ).bind(user.id).first();
           return jsonResponse(userResponse(updatedUser));
-        }
-
-        if (url.pathname === "/api/status" && request.method === "GET") {
-          return jsonResponse({
-            chat_model: "Qwen 3.8 27B (Cloudflare Workers AI)",
-            chat_model_available: true,
-            training_data_ready: false,
-            training: {
-              state: "disabled",
-              message: "Training is not available in this hosted version.",
-              error: null,
-              step: 0,
-              total_steps: 0,
-              loss: null,
-            },
-          });
         }
 
         if (url.pathname === "/api/conversations" && request.method === "GET") {

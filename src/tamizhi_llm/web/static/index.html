@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5">
+  <link rel="stylesheet" href="/static/styles.css?v=6">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
     <form class="auth-card" id="auth-form">
+      <button class="dialog-close hidden" id="auth-close" type="button" aria-label="Close sign in">×</button>
       <div class="brand"><span class="brand-mark">த</span><span>Tamizhi</span></div>
       <p class="eyebrow" id="auth-eyebrow">TAMIL AI WORKSPACE</p>
       <h1 id="auth-title">Welcome back</h1>
@@ -56,7 +57,7 @@
       <header class="topbar">
         <div class="mobile-brand"><span class="brand-mark">த</span> Tamizhi</div>
         <div class="model-picker"><span class="status-dot" id="model-dot"></span><span id="model-label">Tamizhi AI · checking</span></div>
-        <div class="topbar-right"><span class="local-tag">LOCAL MODEL</span></div>
+        <div class="topbar-right"><button class="account-action" id="account-action" type="button">Sign in</button><span class="local-tag">LOCAL MODEL</span></div>
       </header>
 
       <section class="view chat-view" id="chat-view">
@@ -104,7 +105,11 @@
       <button class="dialog-close" id="profile-close" type="button" aria-label="Close">×</button>
       <p class="eyebrow" id="profile-eyebrow">YOUR ACCOUNT</p>
       <h2 id="profile-title">Profile</h2>
-      <p class="auth-copy hidden" id="guest-account-message">This free hosted version does not use accounts. Your chats are saved only in this browser. Sign-in, sign-up, and profile editing are not available here.</p>
+      <p class="auth-copy hidden" id="guest-account-message">You are using Tamizhi as a guest. Chats are saved only in this browser. Sign in or create an account to sync your history across devices.</p>
+      <div class="guest-account-actions hidden" id="guest-account-actions">
+        <button class="auth-submit" id="guest-sign-in" type="button">Sign in</button>
+        <button class="auth-submit" id="guest-sign-up" type="button">Create account</button>
+      </div>
       <div id="profile-account-fields">
         <label class="field-label" for="profile-username">Username</label>
         <input id="profile-username" readonly>
@@ -116,6 +121,6 @@
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

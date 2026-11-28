@@ -184,7 +184,7 @@ function createEnvironment(aiResult = { response: "Vanakkam!" }) {
         async fetch(request) {
           assetRequests.push(new URL(request.url));
           return new Response(
-            '<!doctype html><head></head><body><script src="/static/app.js?v=7"></script></body>',
+            '<!doctype html><head></head><body><script src="/static/app.js?v=8"></script></body>',
           );
         },
       },
@@ -208,20 +208,20 @@ test("serves hosted assets with the Supabase client, app, and document parsers",
   assert.match(html, /TAMIZHI_SUPABASE_URL = "https:\/\/project\.example\.supabase\.co"/);
   assert.match(html, /document-parsers\.bundle\.js/);
   assert.match(html, /supabase-client\.bundle\.js/);
-  assert.match(html, /app\.bundle\.js\?v=7/);
+  assert.match(html, /app\.bundle\.js\?v=8/);
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
 
 test("maps static asset URLs to the Worker asset directory", async () => {
   const { env, assetRequests } = createEnvironment();
   const response = await worker.fetch(
-    new Request("https://ai.example/static/app.bundle.js?v=7"),
+    new Request("https://ai.example/static/app.bundle.js?v=8"),
     env,
   );
 
   assert.equal(response.status, 200);
   assert.equal(assetRequests[0].pathname, "/app.bundle.js");
-  assert.equal(assetRequests[0].search, "?v=7");
+  assert.equal(assetRequests[0].search, "?v=8");
 });
 
 test("rejects API requests without a Supabase bearer token", async () => {
@@ -233,6 +233,42 @@ test("rejects API requests without a Supabase bearer token", async () => {
 
   assert.equal(response.status, 401);
   assert.deepEqual(calls, []);
+});
+
+test("serves the hosted model status to guests", async () => {
+  const { env } = createEnvironment();
+  const response = await worker.fetch(
+    new Request("https://ai.example/api/status"),
+    env,
+  );
+  const status = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(status.chat_model_available, true);
+});
+
+test("serves guest chat without storing it in D1", async () => {
+  const { env, calls, DB } = createEnvironment();
+  const response = await worker.fetch(
+    new Request("https://ai.example/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "Continue the conversation",
+        conversation_id: "guest-chat-1",
+        history: [{ role: "user", content: "Hello" }],
+      }),
+    }),
+    env,
+  );
+  const events = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(events, /event: conversation\ndata: {"conversation_id":"guest-chat-1"}/);
+  assert.match(calls[0].options.messages.at(-2).content, /Hello/);
+  assert.equal(DB.state.users.size, 0);
+  assert.equal(DB.state.conversations.size, 0);
+  assert.equal(DB.state.messages.length, 0);
 });
 
 test("creates a user row from the verified Supabase identity", async () => {
