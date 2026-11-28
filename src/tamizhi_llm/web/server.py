@@ -18,6 +18,22 @@ from tamizhi_llm.tokenization.character import CharacterTokenizer
 from tamizhi_llm.training.trainer import train
 
 logger = logging.getLogger(__name__)
+ASSISTANT_INSTRUCTIONS = (
+    Path(__file__).parent.parent / "assistant_instructions.txt"
+).read_text(encoding="utf-8").strip()
+
+
+def _tamil_chat_capability_reply(message: str) -> str | None:
+    lowered = message.casefold()
+    if re.search(r"\b(?:tamil|tanglish)\b", lowered) and re.search(
+        r"\b(?:pesalama|pesalaama|pesalaam|speak|talk|chat)\b", lowered
+    ):
+        if re.search(r"\bpes(?:alama|alaama|alaam)\b", lowered):
+            return "Aama, Tamil la pesalaam!"
+        return "Yes, we can speak in Tamil."
+    if "தமிழ்" in message and re.search(r"பேச(?:லாமா|லாம்)", message):
+        return "ஆம், தமிழில் பேசலாம்!"
+    return None
 
 
 class LocalModelService:
@@ -78,24 +94,7 @@ class LocalModelService:
             messages = [
                 {
                     "role": "system",
-                    "content": (
-                        "You are Tamizhi, a helpful multilingual assistant. Understand and respond "
-                        "to Tamil written in Tamil script, English, and Tanglish (Tamil written "
-                        "using Latin letters, including informal spelling variants and mixed "
-                        "Tamil-English sentences. Understand common alternate spellings and "
-                        "code-mixing (for example, vanakkam/vanakam and epdi/eppadi when "
-                        "context makes the intended Tamil clear). Reply naturally in the "
-                        "language and script the user used. Do not translate, transliterate, "
-                        "repeat the question, or provide alternate wordings unless the user "
-                        "explicitly asks. When asked, support transliteration between Tamil "
-                        "script and Latin-script Tanglish. Romanized Tamil has no single "
-                        "standard spelling, so preserve the user's style unless they specify a "
-                        "convention. Ask a short clarification when a phrase is too ambiguous "
-                        "to transliterate reliably. Never show internal reasoning or text "
-                        "inside think tags. "
-                        "Be accurate, distinguish facts from uncertainty, and never claim you "
-                        "can do something you cannot.\n/no_think"
-                    ),
+                    "content": ASSISTANT_INSTRUCTIONS,
                 },
                 *history,
             ]
@@ -103,9 +102,10 @@ class LocalModelService:
             kural_answer = answer_thirukkural_request(
                 message, in_thirukkural_context=kural_context
             )
-            if kural_answer is not None:
-                self.conversations.append(user_id, conversation_id, "assistant", kural_answer)
-                yield self._sse("token", {"text": kural_answer})
+            deterministic_answer = kural_answer or _tamil_chat_capability_reply(message)
+            if deterministic_answer is not None:
+                self.conversations.append(user_id, conversation_id, "assistant", deterministic_answer)
+                yield self._sse("token", {"text": deterministic_answer})
                 yield self._sse("done", {"conversation_id": conversation_id})
                 return
 
@@ -260,7 +260,7 @@ def create_app():
 
     @app.get("/")
     def home():
-        return FileResponse(static_dir / "index.html")
+        return FileResponse(static_dir / "index.html", headers={"Cache-Control": "no-store"})
 
     @app.get("/healthz")
     def health():

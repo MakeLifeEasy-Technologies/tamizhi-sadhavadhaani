@@ -196,7 +196,7 @@ async function refreshStatus() {
     const response = await fetch('/api/status');
     const status = await response.json();
     $('#model-dot').classList.toggle('ready', status.chat_model_available);
-    $('#model-label').textContent = `${status.chat_model} · ${status.chat_model_available ? 'ready' : 'offline'}`;
+    $('#model-label').textContent = `Tamizhi AI · ${status.chat_model_available ? 'ready' : 'offline'}`;
     $('#data-state').textContent = status.training_data_ready ? 'Ready' : 'Missing';
     $('#data-state').classList.toggle('available', status.training_data_ready);
     $('#data-state').classList.toggle('missing', !status.training_data_ready);
@@ -213,7 +213,7 @@ async function refreshStatus() {
     }
     if (training.error) $('#training-message').textContent = `${training.message}: ${training.error}`;
   } catch (_) {
-    $('#model-label').textContent = 'Server unavailable';
+    $('#model-label').textContent = 'Tamizhi AI · server unavailable';
   }
 }
 

@@ -1,6 +1,6 @@
 # Public deployment boundary
 
-Chat loads a local GGUF model directly in the Python process. The default is Qwen3 8B Q4_K_M, a 5.03 GB quantized weights file. Qwen reports support for 119 languages and dialects, but Tamil/Tanglish quality still needs evaluation on your target prompts. No model can reliably answer every possible question. [Qwen3 GGUF weights](https://huggingface.co/Qwen/Qwen3-8B-GGUF) · [Qwen3 multilingual documentation](https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/concepts.md#qwen3)
+The UI brands the assistant as **Tamizhi AI**. It runs the general Qwen3 8B Q4_K_M instruction model locally in the Python process; it is not Qwen3-Coder. The weights are about 5.03 GB. Qwen reports support for 119 languages and dialects, but Tamil/Tanglish quality still needs evaluation on your target prompts. No model can reliably answer every possible question. [Qwen3 GGUF weights](https://huggingface.co/Qwen/Qwen3-8B-GGUF) · [Qwen3 multilingual documentation](https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/concepts.md#qwen3)
 
 Install the local inference dependencies and download the model file into `models/`:
 

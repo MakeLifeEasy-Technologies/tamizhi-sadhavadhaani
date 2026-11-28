@@ -23,7 +23,7 @@ tamizhi-llm = "tamizhi_llm.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-tamizhi_llm = ["web/static/*"]
+tamizhi_llm = ["assistant_instructions.txt", "web/static/*"]
 
 [tool.ruff]
 line-length = 100
