@@ -19,8 +19,12 @@ if (hostedMode) {
   $('.local-tag').textContent = 'CLOUD AI';
   $('#document-input').accept = '.pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx';
   $('.sidebar-note').textContent = 'Private chats are saved to your account.';
-  $('#auth-screen').classList.add('hidden');
-  $('#access-screen').classList.remove('hidden');
+  $('#auth-username-label').textContent = 'Email';
+  $('#auth-username').type = 'email';
+  $('#auth-username').name = 'email';
+  $('#auth-username').autocomplete = 'email';
+  $('#auth-username').removeAttribute('minlength');
+  $('#auth-username').removeAttribute('maxlength');
 }
 
 function readHostedConversations() {
@@ -41,32 +45,80 @@ function showAuthError(message) {
   const error = $('#auth-error');
   error.textContent = message;
   error.classList.remove('hidden');
+  $('#auth-status').classList.add('hidden');
+}
+
+function showAuthStatus(message) {
+  const status = $('#auth-status');
+  status.textContent = message;
+  status.classList.remove('hidden');
+  $('#auth-error').classList.add('hidden');
+}
+
+async function apiFetch(url, options = {}) {
+  if (!hostedMode || authMode === 'worker') return fetch(url, options);
+  const supabase = window.TamizhiSupabase;
+  if (!supabase) throw new Error('Account sign-in is not configured yet.');
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (!data.session) throw new Error('Your sign-in has expired. Please sign in again.');
+  const headers = new Headers(options.headers || {});
+  headers.set('Authorization', `Bearer ${data.session.access_token}`);
+  return fetch(url, { ...options, headers });
 }
 
 function setAuthView(view) {
   authView = view;
   const signup = view === 'signup';
-  $('#auth-title').textContent = signup ? 'Create your account' : 'Welcome back';
-  $('#auth-copy').textContent = signup
-    ? 'Create a private account for your chats and profile.'
-    : 'Sign in to continue to your conversations.';
-  $('#auth-eyebrow').textContent = signup ? 'YOUR PRIVATE TAMIL AI WORKSPACE' : 'TAMIL AI WORKSPACE';
-  $('#auth-submit').textContent = signup ? 'Create account' : 'Sign in';
+  const recovery = view === 'recover';
+  const updatePassword = view === 'update-password';
+  const content = {
+    login: ['Welcome back', 'Sign in to continue to your conversations.', 'TAMIL AI WORKSPACE', 'Sign in'],
+    signup: ['Create your account', 'Create an account to save your chats and profile.', 'YOUR PRIVATE TAMIL AI WORKSPACE', 'Create account'],
+    recover: ['Reset your password', 'We will email you a link to reset your password.', 'ACCOUNT RECOVERY', 'Send reset link'],
+    'update-password': ['Choose a new password', 'Set a new password for your Tamizhi account.', 'ACCOUNT RECOVERY', 'Update password'],
+  }[view];
+  $('#auth-title').textContent = content[0];
+  $('#auth-copy').textContent = content[1];
+  $('#auth-eyebrow').textContent = content[2];
+  $('#auth-submit').textContent = content[3];
   $('#signup-name-row').classList.toggle('hidden', !signup);
   $('#auth-display-name').required = signup;
-  $('#auth-password').autocomplete = signup ? 'new-password' : 'current-password';
-  $('#auth-switch-row').innerHTML = signup
-    ? 'Already have an account? <button type="button" id="auth-switch">Sign in</button>'
-    : 'New here? <button type="button" id="auth-switch">Create an account</button>';
-  $('#auth-switch').addEventListener('click', () => setAuthView(signup ? 'login' : 'signup'));
+  $('#auth-email-row').classList.toggle('hidden', updatePassword);
+  $('#auth-username').required = !updatePassword;
+  $('#auth-username').disabled = updatePassword;
+  $('#auth-password-row').classList.toggle('hidden', recovery);
+  $('#auth-password').required = !recovery;
+  $('#auth-password').autocomplete = signup || updatePassword ? 'new-password' : 'current-password';
+  $('#password-confirm-row').classList.toggle('hidden', !updatePassword);
+  $('#auth-password-confirm').required = updatePassword;
+  $('#auth-switch-row').classList.toggle('hidden', updatePassword);
+  $('#auth-switch-copy').textContent = signup
+    ? 'Already have an account?'
+    : recovery ? 'Remembered your password?' : 'New here?';
+  $('#auth-switch').textContent = signup || recovery ? 'Sign in' : 'Create an account';
+  $('#auth-forgot-row').classList.toggle('hidden', !hostedMode || view !== 'login');
   $('#auth-error').classList.add('hidden');
+  $('#auth-status').classList.add('hidden');
+}
+
+async function enterSupabaseSession(session) {
+  if (!session) throw new Error('Could not establish your sign-in. Please try again.');
+  authMode = 'supabase';
+  const response = await apiFetch('/api/auth/session');
+  const data = await response.json();
+  if (!response.ok || !data.authenticated) {
+    throw new Error(data.detail || 'Could not verify your account.');
+  }
+  $('#auth-password').value = '';
+  $('#auth-password-confirm').value = '';
+  enterApp(data.user, data.mode);
 }
 
 function enterApp(user, mode) {
   authMode = mode;
   document.body.classList.add('signed-in');
   const isGuest = mode === 'worker';
-  $('#access-screen').classList.add('hidden');
   $('#profile-name').textContent = isGuest ? 'Guest mode' : user.display_name || user.username;
   const managed = mode === 'proxy' || isGuest;
   $('#profile-handle').textContent = mode === 'worker'
@@ -94,34 +146,94 @@ function enterApp(user, mode) {
 }
 
 async function checkSession() {
+  if (hostedMode) {
+    const supabase = window.TamizhiSupabase;
+    setAuthView('login');
+    if (!supabase) {
+      showAuthError('Account sign-in is not configured yet.');
+      return;
+    }
+    supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        window.setTimeout(() => {
+          document.body.classList.remove('signed-in');
+          setAuthView('update-password');
+        }, 0);
+      }
+    });
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (data.session) await enterSupabaseSession(data.session);
+    } catch (error) {
+      document.body.classList.remove('signed-in');
+      showAuthError(error.message || 'Could not verify your sign-in. Please try again.');
+    }
+    return;
+  }
   try {
     const response = await fetch('/api/auth/session');
     const data = await response.json();
     if (data.authenticated) enterApp(data.user, data.mode);
-    else if (hostedMode) {
-      $('#access-error').textContent = data.detail || 'Sign in with your email to continue.';
-      $('#access-error').classList.remove('hidden');
-      $('#access-screen').classList.remove('hidden');
-    }
     else {
       document.body.classList.remove('signed-in');
       setAuthView('login');
     }
   } catch (_) {
-    if (hostedMode) {
-      $('#access-error').textContent = 'Could not verify your sign-in. Please try again.';
-      $('#access-error').classList.remove('hidden');
-      $('#access-screen').classList.remove('hidden');
-    } else {
-      showAuthError('Could not connect to the Tamizhi server.');
-    }
+    showAuthError('Could not connect to the Tamizhi server.');
   }
 }
 
 $('#auth-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  $('#auth-submit').disabled = true;
+  $('#auth-error').classList.add('hidden');
+  $('#auth-status').classList.add('hidden');
   if (hostedMode) {
-    window.location.assign(`/cdn-cgi/access/login/${encodeURIComponent(window.location.host)}`);
+    try {
+      const supabase = window.TamizhiSupabase;
+      if (!supabase) throw new Error('Account sign-in is not configured yet.');
+      const email = $('#auth-username').value.trim().toLowerCase();
+      const password = $('#auth-password').value;
+      if (authView === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: { display_name: $('#auth-display-name').value.trim() },
+            emailRedirectTo: `${window.location.origin}/`,
+          },
+        });
+        if (error) throw error;
+        if (data.session) {
+          await enterSupabaseSession(data.session);
+        } else {
+          $('#auth-password').value = '';
+          showAuthStatus('Check your email for a verification link to finish creating your account.');
+        }
+      } else if (authView === 'login') {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        await enterSupabaseSession(data.session);
+      } else if (authView === 'recover') {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/`,
+        });
+        if (error) throw error;
+        showAuthStatus('If an account exists for this email, a password reset link is on its way.');
+      } else if (authView === 'update-password') {
+        if (password !== $('#auth-password-confirm').value) {
+          throw new Error('The passwords do not match.');
+        }
+        const { data, error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+        await enterSupabaseSession(data.session);
+      }
+    } catch (error) {
+      showAuthError(error.message || 'Could not complete the sign-in request.');
+    } finally {
+      $('#auth-submit').disabled = false;
+    }
     return;
   }
   const payload = {
@@ -129,8 +241,6 @@ $('#auth-form').addEventListener('submit', async (event) => {
     password: $('#auth-password').value,
   };
   if (authView === 'signup') payload.display_name = $('#auth-display-name').value;
-  $('#auth-submit').disabled = true;
-  $('#auth-error').classList.add('hidden');
   try {
     const response = await fetch(`/api/auth/${authView}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
@@ -145,6 +255,11 @@ $('#auth-form').addEventListener('submit', async (event) => {
     $('#auth-submit').disabled = false;
   }
 });
+
+$('#auth-switch').addEventListener('click', () => {
+  setAuthView(authView === 'signup' || authView === 'recover' ? 'login' : 'signup');
+});
+$('#auth-forgot').addEventListener('click', () => setAuthView('recover'));
 
 function notify(message) {
   toast.textContent = message;
@@ -311,7 +426,7 @@ async function sendMessage(text) {
   sendButton.disabled = true;
   const responseBubble = addMessage('assistant', '', { allowDownload });
   try {
-    const response = await fetch('/api/chat/stream', {
+    const response = await apiFetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -394,7 +509,7 @@ async function sendMessage(text) {
 
 async function refreshStatus() {
   try {
-    const response = await fetch('/api/status');
+    const response = await apiFetch('/api/status');
     const status = await response.json();
     $('#model-dot').classList.toggle('ready', status.chat_model_available);
     $('#model-label').textContent = `Tamizhi AI · ${status.chat_model_available ? 'ready' : 'offline'}`;
@@ -428,7 +543,7 @@ async function refreshConversations() {
     if (hostedMode && authMode === 'worker') {
       data = readHostedConversations();
     } else {
-      const response = await fetch('/api/conversations');
+      const response = await apiFetch('/api/conversations');
       data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Could not load chat history');
     }
@@ -468,7 +583,7 @@ async function loadConversation(id) {
       data = readHostedConversations().find((item) => item.id === id);
       if (!data) throw new Error('Could not find this chat in browser storage.');
     } else {
-      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
+      const response = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`);
       data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Could not load this conversation');
     }
@@ -497,7 +612,7 @@ async function deleteConversation(id) {
       const conversations = readHostedConversations().filter((item) => item.id !== id);
       localStorage.setItem(hostedHistoryKey, JSON.stringify(conversations));
     } else {
-      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const response = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Could not delete this conversation');
     }
@@ -547,7 +662,7 @@ $('#guest-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#profile-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try {
-    const response = await fetch('/api/profile', {
+    const response = await apiFetch('/api/profile', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ display_name: $('#profile-display-name').value }),
     });
@@ -561,19 +676,17 @@ $('#profile-form').addEventListener('submit', async (event) => {
   }
 });
 $('#sign-out').addEventListener('click', async () => {
-  if (hostedMode && authMode === 'access') {
+  if (hostedMode && authMode === 'supabase') {
     try {
-      const response = await fetch('/api/auth/logout', { method: 'POST' });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Could not sign out.');
-      window.location.assign(data.url);
-      return;
+      const { error } = await window.TamizhiSupabase.auth.signOut();
+      if (error) throw error;
     } catch (error) {
       notify(error.message);
       return;
     }
+  } else {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
   }
-  await fetch('/api/auth/logout', { method: 'POST' });
   $('#profile-dialog').close();
   document.body.classList.remove('signed-in');
   activeConversationId = null;
@@ -587,7 +700,7 @@ $('#start-training').addEventListener('click', async () => {
   }
   $('#start-training').disabled = true;
   try {
-    const response = await fetch('/api/train', {
+    const response = await apiFetch('/api/train', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ steps }),
@@ -600,9 +713,6 @@ $('#start-training').addEventListener('click', async () => {
     notify(error.message);
     $('#start-training').disabled = false;
   }
-});
-$('#access-sign-in').addEventListener('click', () => {
-  window.location.assign(`/cdn-cgi/access/login/${encodeURIComponent(window.location.host)}`);
 });
 checkSession();
 if (!hostedMode) {

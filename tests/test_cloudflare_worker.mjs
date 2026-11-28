@@ -4,8 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 import worker from "../cloudflare/worker.js";
 
-const teamDomain = "https://team.example.cloudflareaccess.com";
-const audience = "test-audience";
+const supabaseUrl = "https://project.example.supabase.co";
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const signingJwk = {
   ...(await exportJWK(publicKey)),
@@ -15,7 +14,7 @@ const signingJwk = {
 };
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
-  if (new URL(input).href === `${teamDomain}/cdn-cgi/access/certs`) {
+  if (new URL(input).href === `${supabaseUrl}/auth/v1/.well-known/jwks.json`) {
     return Response.json({ keys: [signingJwk] });
   }
   return originalFetch(input, init);
@@ -25,12 +24,16 @@ test.after(() => {
   globalThis.fetch = originalFetch;
 });
 
-async function createToken({ email = "user@example.com", sub = "access-user-1" } = {}) {
-  return new SignJWT({ email, name: "Test User" })
+async function createToken({
+  email = "user@example.com",
+  sub = "supabase-user-1",
+  role = "authenticated",
+} = {}) {
+  return new SignJWT({ email, role, user_metadata: { display_name: "Test User" } })
     .setProtectedHeader({ alg: "RS256", kid: signingJwk.kid })
     .setSubject(sub)
-    .setIssuer(teamDomain)
-    .setAudience(audience)
+    .setIssuer(`${supabaseUrl}/auth/v1`)
+    .setAudience("authenticated")
     .setIssuedAt()
     .setExpirationTime("5m")
     .sign(privateKey);
@@ -168,8 +171,8 @@ function createEnvironment(aiResult = { response: "Vanakkam!" }) {
     assetRequests,
     DB,
     env: {
-      ACCESS_TEAM_DOMAIN: teamDomain,
-      ACCESS_AUD: audience,
+      SUPABASE_URL: supabaseUrl,
+      SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
       DB,
       AI: {
         async run(model, options) {
@@ -181,7 +184,7 @@ function createEnvironment(aiResult = { response: "Vanakkam!" }) {
         async fetch(request) {
           assetRequests.push(new URL(request.url));
           return new Response(
-            '<!doctype html><head></head><body><script src="/static/app.js?v=6"></script></body>',
+            '<!doctype html><head></head><body><script src="/static/app.js?v=7"></script></body>',
           );
         },
       },
@@ -189,37 +192,39 @@ function createEnvironment(aiResult = { response: "Vanakkam!" }) {
   };
 }
 
-async function accessRequest(url, init = {}, token) {
+async function authRequest(url, init = {}, token) {
   const headers = new Headers(init.headers);
-  if (token) headers.set("Cf-Access-Jwt-Assertion", token);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   return new Request(url, { ...init, headers });
 }
 
-test("serves hosted assets using the bundled app and document parsers", async () => {
+test("serves hosted assets with the Supabase client, app, and document parsers", async () => {
   const { env } = createEnvironment();
   const response = await worker.fetch(new Request("https://ai.example/"), env);
   const html = await response.text();
 
   assert.equal(response.status, 200);
   assert.match(html, /TAMIZHI_WORKERS_AI = true/);
+  assert.match(html, /TAMIZHI_SUPABASE_URL = "https:\/\/project\.example\.supabase\.co"/);
   assert.match(html, /document-parsers\.bundle\.js/);
-  assert.match(html, /app\.bundle\.js\?v=6/);
+  assert.match(html, /supabase-client\.bundle\.js/);
+  assert.match(html, /app\.bundle\.js\?v=7/);
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
 
 test("maps static asset URLs to the Worker asset directory", async () => {
   const { env, assetRequests } = createEnvironment();
   const response = await worker.fetch(
-    new Request("https://ai.example/static/app.bundle.js?v=6"),
+    new Request("https://ai.example/static/app.bundle.js?v=7"),
     env,
   );
 
   assert.equal(response.status, 200);
   assert.equal(assetRequests[0].pathname, "/app.bundle.js");
-  assert.equal(assetRequests[0].search, "?v=6");
+  assert.equal(assetRequests[0].search, "?v=7");
 });
 
-test("rejects API requests without a Cloudflare Access JWT", async () => {
+test("rejects API requests without a Supabase bearer token", async () => {
   const { env, calls } = createEnvironment();
   const response = await worker.fetch(
     new Request("https://ai.example/api/auth/session"),
@@ -230,19 +235,31 @@ test("rejects API requests without a Cloudflare Access JWT", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("creates a user row from the verified Access identity", async () => {
+test("creates a user row from the verified Supabase identity", async () => {
   const { env, DB } = createEnvironment();
   const token = await createToken();
   const response = await worker.fetch(
-    await accessRequest("https://ai.example/api/auth/session", {}, token),
+    await authRequest("https://ai.example/api/auth/session", {}, token),
     env,
   );
   const session = await response.json();
 
   assert.equal(response.status, 200);
-  assert.equal(session.mode, "access");
+  assert.equal(session.mode, "supabase");
   assert.equal(session.user.email, "user@example.com");
-  assert.equal(DB.state.users.get("access-user-1").display_name, "Test User");
+  assert.equal(DB.state.users.get("supabase-user-1").display_name, "Test User");
+});
+
+test("rejects Supabase JWTs that do not have the authenticated role", async () => {
+  const { env, DB } = createEnvironment();
+  const token = await createToken({ role: "anon" });
+  const response = await worker.fetch(
+    await authRequest("https://ai.example/api/auth/session", {}, token),
+    env,
+  );
+
+  assert.equal(response.status, 401);
+  assert.equal(DB.state.users.size, 0);
 });
 
 test("persists chat history per user without storing document text", async () => {
@@ -250,7 +267,7 @@ test("persists chat history per user without storing document text", async () =>
     choices: [{ message: { content: "வணக்கம்!" } }],
   });
   const token = await createToken();
-  const request = await accessRequest(
+  const request = await authRequest(
     "https://ai.example/api/chat/stream",
     {
       method: "POST",
@@ -275,8 +292,8 @@ test("persists chat history per user without storing document text", async () =>
   assert.equal(DB.state.messages[0].attachments_json, '[{"name":"notes.txt"}]');
   assert.equal(JSON.stringify(DB.state.messages).includes("Private reference text"), false);
 
-  const foreignToken = await createToken({ email: "other@example.com", sub: "access-user-2" });
-  const foreignRequest = await accessRequest(
+  const foreignToken = await createToken({ email: "other@example.com", sub: "supabase-user-2" });
+  const foreignRequest = await authRequest(
     `https://ai.example/api/conversations/${conversationId}`,
     {},
     foreignToken,
@@ -288,7 +305,7 @@ test("persists chat history per user without storing document text", async () =>
 test("rejects blank chat messages before calling Workers AI", async () => {
   const { env, calls } = createEnvironment();
   const token = await createToken();
-  const request = await accessRequest(
+  const request = await authRequest(
     "https://ai.example/api/chat/stream",
     {
       method: "POST",

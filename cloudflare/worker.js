@@ -58,8 +58,8 @@ function validateChatPayload(payload) {
   return null;
 }
 
-function getJwks(teamDomain) {
-  const url = new URL("/cdn-cgi/access/certs", teamDomain).href;
+function getJwks(projectUrl) {
+  const url = new URL("/auth/v1/.well-known/jwks.json", projectUrl).href;
   if (cachedJwksUrl !== url) {
     cachedJwks = createRemoteJWKSet(new URL(url));
     cachedJwksUrl = url;
@@ -68,25 +68,39 @@ function getJwks(teamDomain) {
 }
 
 async function authenticate(request, env) {
-  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  const token = request.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!token) {
-    return { response: jsonResponse({ detail: "Sign in with your email to continue." }, 401) };
+    return { response: jsonResponse({ detail: "Sign in to continue." }, 401) };
   }
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
-    console.error("Cloudflare Access is not configured for this Worker");
+  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
+    console.error("Supabase is not configured for this Worker");
+    return { response: jsonResponse({ detail: "Sign-in is temporarily unavailable." }, 503) };
+  }
+
+  let projectUrl;
+  try {
+    projectUrl = new URL(env.SUPABASE_URL);
+    if (projectUrl.protocol !== "https:" || projectUrl.pathname !== "/" || projectUrl.search || projectUrl.hash) {
+      throw new Error("Invalid Supabase project URL configuration.");
+    }
+  } catch (error) {
+    console.error("Invalid Supabase project URL configuration", error);
     return { response: jsonResponse({ detail: "Sign-in is temporarily unavailable." }, 503) };
   }
 
   try {
-    const teamUrl = new URL(env.ACCESS_TEAM_DOMAIN);
-    if (teamUrl.protocol !== "https:" || teamUrl.pathname !== "/") {
-      throw new Error("Invalid Access team domain configuration.");
-    }
-    const { payload } = await jwtVerify(token, getJwks(teamUrl.href), {
-      issuer: teamUrl.href.replace(/\/$/, ""),
-      audience: env.ACCESS_AUD,
+    const issuer = new URL("/auth/v1", projectUrl).href;
+    const { payload } = await jwtVerify(token, getJwks(projectUrl.href), {
+      issuer,
+      audience: "authenticated",
+      algorithms: ["ES256", "RS256"],
     });
-    if (typeof payload.sub !== "string" || !payload.sub || typeof payload.email !== "string") {
+    if (
+      typeof payload.sub !== "string" ||
+      !payload.sub ||
+      payload.role !== "authenticated" ||
+      typeof payload.email !== "string"
+    ) {
       return { response: jsonResponse({ detail: "The sign-in token has no user identity." }, 401) };
     }
     const email = payload.email.trim().toLowerCase();
@@ -97,12 +111,16 @@ async function authenticate(request, env) {
       identity: {
         id: payload.sub,
         email,
-        displayName: typeof payload.name === "string" ? payload.name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH) : "",
+        displayName: typeof payload.user_metadata?.display_name === "string"
+          ? payload.user_metadata.display_name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH)
+          : typeof payload.user_metadata?.name === "string"
+            ? payload.user_metadata.name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH)
+            : "",
       },
     };
   } catch (error) {
     const code = error?.code || error?.name || "unknown";
-    console.warn("Cloudflare Access token validation failed", code);
+    console.warn("Supabase token validation failed", code);
     const isKeyServiceError = code === "ERR_JWKS_TIMEOUT" || code === "ERR_JWKS_INVALID";
     return {
       response: jsonResponse(
@@ -320,13 +338,11 @@ export default {
       try {
         const user = await getUser(env.DB, auth.identity, url.pathname === "/api/auth/session");
         if (url.pathname === "/api/auth/session") {
-          return jsonResponse({ authenticated: true, mode: "access", user: userResponse(user) });
+          return jsonResponse({ authenticated: true, mode: "supabase", user: userResponse(user) });
         }
 
         if (url.pathname === "/api/auth/logout" && request.method === "POST") {
-          const logoutUrl = new URL("/cdn-cgi/access/logout", url.origin);
-          logoutUrl.searchParams.set("returnTo", url.origin);
-          return jsonResponse({ url: logoutUrl.href });
+          return jsonResponse({ logged_out: true });
         }
 
         if (url.pathname === "/api/profile" && request.method === "PUT") {
@@ -412,9 +428,12 @@ export default {
     headers.delete("Content-Length");
     headers.delete("ETag");
     const html = await assetResponse.text();
+    const supabaseUrl = JSON.stringify(env.SUPABASE_URL || "").replaceAll("<", "\\u003c");
+    const publishableKey = JSON.stringify(env.SUPABASE_PUBLISHABLE_KEY || "").replaceAll("<", "\\u003c");
     const hostedScript =
-      '<script>window.TAMIZHI_WORKERS_AI = true; window.TAMIZHI_PDF_WORKER_SRC = "/pdf.worker.mjs";</script>' +
-      '<script src="/static/document-parsers.bundle.js"></script>';
+      `<script>window.TAMIZHI_WORKERS_AI = true; window.TAMIZHI_PDF_WORKER_SRC = "/pdf.worker.mjs"; window.TAMIZHI_SUPABASE_URL = ${supabaseUrl}; window.TAMIZHI_SUPABASE_PUBLISHABLE_KEY = ${publishableKey};</script>` +
+      '<script src="/static/document-parsers.bundle.js"></script>' +
+      '<script src="/static/supabase-client.bundle.js"></script>';
     const hostedApp = html.replace(/src="\/static\/app\.js([^"]*)"/, 'src="/static/app.bundle.js$1"');
     return new Response(hostedApp.replace("</head>", `${hostedScript}</head>`), {
       status: assetResponse.status,

@@ -20,8 +20,8 @@
 		]
 	},
 	"vars": {
-		"ACCESS_TEAM_DOMAIN": "https://wispy-resonance-7798.cloudflareaccess.com",
-		"ACCESS_AUD": "7d2f65754122790338553a9687b303981204e59b292c9753eeac23185bced903"
+		"SUPABASE_URL": "https://YOUR_PROJECT_REF.supabase.co",
+		"SUPABASE_PUBLISHABLE_KEY": "YOUR_PUBLIC_PUBLISHABLE_OR_ANON_KEY"
 	},
 	"ai": {
 		"binding": "AI"
