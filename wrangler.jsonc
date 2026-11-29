@@ -20,8 +20,7 @@
 		]
 	},
 	"vars": {
-		"SUPABASE_URL": "https://mvlzjfibumjtjulliehn.supabase.co",
-		"SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Jfo3C8G-5NnbHehvD5Li7Q_WkfdXtjr"
+		"RESEND_FROM": "Tamizhi <info@makelifeeasy.co.in>"
 	},
 	"ai": {
 		"binding": "AI"

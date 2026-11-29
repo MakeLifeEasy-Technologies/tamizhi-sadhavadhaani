@@ -40,7 +40,7 @@ async function createToken({
 }
 
 function createDatabase() {
-  const state = { users: new Map(), conversations: new Map(), messages: [] };
+  const state = { users: new Map(), sessions: new Map(), conversations: new Map(), messages: [] };
   const prepare = (sql) => ({
     bind(...values) {
       const statement = { sql: sql.replace(/\s+/g, " ").trim(), values };
@@ -60,9 +60,23 @@ function createDatabase() {
   });
   const run = async ({ sql, values }) => {
     if (sql.startsWith("INSERT INTO users")) {
-      const [id, email, display_name, created_at, last_login_at] = values;
-      if (!state.users.has(id)) state.users.set(id, { id, email, display_name, created_at, last_login_at });
+      if (values.length === 6) {
+        const [id, email, display_name, password_hash, created_at, last_login_at] = values;
+        if (!state.users.has(id)) state.users.set(id, { id, email, display_name, password_hash, created_at, last_login_at });
+      } else {
+        const [id, email, display_name, created_at, last_login_at] = values;
+        if (!state.users.has(id)) state.users.set(id, { id, email, display_name, created_at, last_login_at });
+      }
       return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("INSERT INTO auth_sessions")) {
+      const [id, user_id, created_at, expires_at] = values;
+      state.sessions.set(id, { id, user_id, created_at, expires_at });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("DELETE FROM auth_sessions WHERE id = ?")) {
+      const deleted = state.sessions.delete(values[0]);
+      return { meta: { changes: deleted ? 1 : 0 } };
     }
     if (sql.startsWith("UPDATE users SET email = ?") && sql.includes("last_login_at")) {
       const [email, last_login_at, id] = values;
@@ -125,6 +139,14 @@ function createDatabase() {
     throw new Error(`Unsupported test SQL: ${sql}`);
   };
   const first = async ({ sql, values }) => {
+    if (sql.includes("FROM auth_sessions")) {
+      const session = state.sessions.get(values[0]);
+      if (!session || session.expires_at <= values[1]) return null;
+      return state.users.get(session.user_id) || null;
+    }
+    if (sql.includes("FROM users WHERE email = ?")) {
+      return [...state.users.values()].find((user) => user.email === values[0]) || null;
+    }
     if (sql.includes("FROM users")) return state.users.get(values[0]) || null;
     if (sql.includes("FROM conversations") && sql.includes("user_id = ?")) {
       const conversation = state.conversations.get(values[0]);
@@ -216,16 +238,15 @@ async function authRequest(url, init = {}, token) {
   return new Request(url, { ...init, headers });
 }
 
-test("serves hosted assets with the Supabase client, app, and document parsers", async () => {
+test("serves hosted assets with the app and document parsers", async () => {
   const { env } = createEnvironment();
   const response = await worker.fetch(new Request("https://ai.example/"), env);
   const html = await response.text();
 
   assert.equal(response.status, 200);
   assert.match(html, /TAMIZHI_WORKERS_AI = true/);
-  assert.match(html, /TAMIZHI_SUPABASE_URL = "https:\/\/project\.example\.supabase\.co"/);
   assert.match(html, /document-parsers\.bundle\.js/);
-  assert.match(html, /supabase-client\.bundle\.js/);
+  assert.doesNotMatch(html, /supabase/i);
   assert.match(html, /app\.bundle\.js\?v=9/);
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
@@ -242,7 +263,7 @@ test("maps static asset URLs to the Worker asset directory", async () => {
   assert.equal(assetRequests[0].search, "?v=9");
 });
 
-test("rejects API requests without a Supabase bearer token", async () => {
+test("rejects API requests without a session cookie", async () => {
   const { env, calls } = createEnvironment();
   const response = await worker.fetch(
     new Request("https://ai.example/api/auth/session"),
@@ -251,6 +272,42 @@ test("rejects API requests without a Supabase bearer token", async () => {
 
   assert.equal(response.status, 401);
   assert.deepEqual(calls, []);
+});
+
+test("creates a D1 account and session cookie", async () => {
+  const { env } = createEnvironment();
+  const response = await worker.fetch(
+    new Request("https://ai.example/api/auth/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: " User@Example.com ",
+        password: "secret-password",
+        display_name: "Test User",
+      }),
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("set-cookie") || "", /^tamizhi_session=/);
+  const body = await response.json();
+  assert.equal(body.authenticated, true);
+  assert.equal(body.mode, "d1");
+  assert.equal(body.user.email, "user@example.com");
+});
+
+test("returns a generic password recovery response", async () => {
+  const { env } = createEnvironment();
+  const response = await worker.fetch(
+    new Request("https://ai.example/api/auth/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "unknown@example.com" }),
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { sent: true });
 });
 
 test("serves the hosted model status to guests", async () => {
@@ -341,48 +398,42 @@ test("forwards model tokens before Workers AI finishes generating", async () => 
   assert.equal((await reader.read()).done, true);
 });
 
-test("creates a user row from the verified Supabase identity", async () => {
+test("restores a D1 user from a session cookie", async () => {
   const { env, DB } = createEnvironment();
-  const token = await createToken();
-  const response = await worker.fetch(
-    await authRequest("https://ai.example/api/auth/session", {}, token),
-    env,
-  );
+  const signup = await worker.fetch(new Request("https://ai.example/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "user@example.com", password: "secret-password", display_name: "Test User" }),
+  }), env);
+  const cookie = signup.headers.get("set-cookie").split(";")[0];
+  const response = await worker.fetch(new Request("https://ai.example/api/auth/session", {
+    headers: { Cookie: cookie },
+  }), env);
   const session = await response.json();
 
+  assert.equal(signup.status, 200);
   assert.equal(response.status, 200);
-  assert.equal(session.mode, "supabase");
+  assert.equal(session.mode, "d1");
   assert.equal(session.user.email, "user@example.com");
-  assert.equal(DB.state.users.get("supabase-user-1").display_name, "Test User");
-});
-
-test("rejects Supabase JWTs that do not have the authenticated role", async () => {
-  const { env, DB } = createEnvironment();
-  const token = await createToken({ role: "anon" });
-  const response = await worker.fetch(
-    await authRequest("https://ai.example/api/auth/session", {}, token),
-    env,
-  );
-
-  assert.equal(response.status, 401);
-  assert.equal(DB.state.users.size, 0);
+  assert.equal([...DB.state.users.values()][0].display_name, "Test User");
 });
 
 test("persists chat history per user without storing document text", async () => {
   const { env, calls, DB } = createEnvironment("வணக்கம்!");
-  const token = await createToken();
-  const request = await authRequest(
-    "https://ai.example/api/chat/stream",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: "Say hello",
-        documents: [{ name: "notes.txt", text: "Private reference text" }],
-      }),
-    },
-    token,
-  );
+  const signup = await worker.fetch(new Request("https://ai.example/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "user@example.com", password: "secret-password", display_name: "Test User" }),
+  }), env);
+  const cookie = signup.headers.get("set-cookie").split(";")[0];
+  const request = new Request("https://ai.example/api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      message: "Say hello",
+      documents: [{ name: "notes.txt", text: "Private reference text" }],
+    }),
+  });
   const response = await worker.fetch(request, env);
   const events = await response.text();
   const conversationId = JSON.parse(events.match(/event: conversation\ndata: (.+)/)[1]).conversation_id;
@@ -397,28 +448,26 @@ test("persists chat history per user without storing document text", async () =>
   assert.equal(DB.state.messages[0].attachments_json, '[{"name":"notes.txt"}]');
   assert.equal(JSON.stringify(DB.state.messages).includes("Private reference text"), false);
 
-  const foreignToken = await createToken({ email: "other@example.com", sub: "supabase-user-2" });
-  const foreignRequest = await authRequest(
-    `https://ai.example/api/conversations/${conversationId}`,
-    {},
-    foreignToken,
-  );
+  const foreignSignup = await worker.fetch(new Request("https://ai.example/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "other@example.com", password: "secret-password", display_name: "Other User" }),
+  }), env);
+  const foreignCookie = foreignSignup.headers.get("set-cookie").split(";")[0];
+  const foreignRequest = new Request(`https://ai.example/api/conversations/${conversationId}`, {
+    headers: { Cookie: foreignCookie },
+  });
   const foreignResponse = await worker.fetch(foreignRequest, env);
   assert.equal(foreignResponse.status, 404);
 });
 
 test("rejects blank chat messages before calling Workers AI", async () => {
   const { env, calls } = createEnvironment();
-  const token = await createToken();
-  const request = await authRequest(
-    "https://ai.example/api/chat/stream",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: "   " }),
-    },
-    token,
-  );
+  const request = new Request("https://ai.example/api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "   " }),
+  });
   const response = await worker.fetch(request, env);
 
   assert.equal(response.status, 400);

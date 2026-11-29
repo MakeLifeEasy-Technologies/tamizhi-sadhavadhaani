@@ -1,13 +1,9 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
-
 const MODEL = "@cf/qwen/qwen3.8-27b";
 const MAX_MESSAGE_LENGTH = 8_000;
 const MAX_DOCUMENTS = 3;
 const MAX_DOCUMENT_LENGTH = 20_000;
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_DISPLAY_NAME_LENGTH = 80;
-let cachedJwks;
-let cachedJwksUrl;
 
 const SYSTEM_PROMPT = [
   "You are Tamizhi AI, a helpful assistant for Tamil, English, and Tanglish.",
@@ -72,98 +68,86 @@ function validateChatPayload(payload) {
   return null;
 }
 
-function getJwks(projectUrl) {
-  const url = new URL("/auth/v1/.well-known/jwks.json", projectUrl).href;
-  if (cachedJwksUrl !== url) {
-    cachedJwks = createRemoteJWKSet(new URL(url));
-    cachedJwksUrl = url;
-  }
-  return cachedJwks;
+function toBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function fromBase64(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function randomBase64(bytes = 32) {
+  return toBase64(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
+async function hashPassword(password, saltBase64 = randomBase64(16), iterations = 100_000) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: fromBase64(saltBase64), iterations, hash: "SHA-256" },
+    key,
+    256,
+  );
+  return `pbkdf2$${iterations}$${saltBase64}$${toBase64(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(password, stored) {
+  const [, iterationsText, salt] = stored?.split("$") || [];
+  if (!iterationsText || !salt) return false;
+  const candidate = await hashPassword(password, salt, Number(iterationsText));
+  const expected = fromBase64(stored.split("$")[3] || "");
+  const actual = fromBase64(candidate.split("$")[3]);
+  if (expected.length !== actual.length) return false;
+  let mismatch = 0;
+  for (let index = 0; index < expected.length; index++) mismatch |= expected[index] ^ actual[index];
+  return mismatch === 0;
+}
+
+function cookieSessionId(request) {
+  const cookie = request.headers.get("Cookie") || "";
+  const match = cookie.match(/(?:^|;\s*)tamizhi_session=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
 }
 
 async function authenticate(request, env) {
-  const token = request.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
-  if (!token) {
-    return { response: jsonResponse({ detail: "Sign in to continue." }, 401) };
-  }
-  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
-    console.error("Supabase is not configured for this Worker");
-    return { response: jsonResponse({ detail: "Sign-in is temporarily unavailable." }, 503) };
-  }
-
-  let projectUrl;
-  try {
-    projectUrl = new URL(env.SUPABASE_URL);
-    if (projectUrl.protocol !== "https:" || projectUrl.pathname !== "/" || projectUrl.search || projectUrl.hash) {
-      throw new Error("Invalid Supabase project URL configuration.");
-    }
-  } catch (error) {
-    console.error("Invalid Supabase project URL configuration", error);
-    return { response: jsonResponse({ detail: "Sign-in is temporarily unavailable." }, 503) };
-  }
-
-  try {
-    const issuer = new URL("/auth/v1", projectUrl).href;
-    const { payload } = await jwtVerify(token, getJwks(projectUrl.href), {
-      issuer,
-      audience: "authenticated",
-      algorithms: ["ES256", "RS256"],
-    });
-    if (
-      typeof payload.sub !== "string" ||
-      !payload.sub ||
-      payload.role !== "authenticated" ||
-      typeof payload.email !== "string"
-    ) {
-      return { response: jsonResponse({ detail: "The sign-in token has no user identity." }, 401) };
-    }
-    const email = payload.email.trim().toLowerCase();
-    if (!email || email.length > 320 || !email.includes("@")) {
-      return { response: jsonResponse({ detail: "The sign-in token has an invalid email." }, 401) };
-    }
-    return {
-      identity: {
-        id: payload.sub,
-        email,
-        displayName: typeof payload.user_metadata?.display_name === "string"
-          ? payload.user_metadata.display_name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH)
-          : typeof payload.user_metadata?.name === "string"
-            ? payload.user_metadata.name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH)
-            : "",
-      },
-    };
-  } catch (error) {
-    const code = error?.code || error?.name || "unknown";
-    console.warn("Supabase token validation failed", code);
-    const isKeyServiceError = code === "ERR_JWKS_TIMEOUT" || code === "ERR_JWKS_INVALID";
-    return {
-      response: jsonResponse(
-        { detail: isKeyServiceError ? "Sign-in verification is temporarily unavailable." : "Your sign-in has expired. Please sign in again." },
-        isKeyServiceError ? 503 : 401,
-      ),
-    };
-  }
+  const sessionId = cookieSessionId(request);
+  if (!sessionId) return { response: jsonResponse({ detail: "Sign in to continue." }, 401) };
+  const now = new Date().toISOString();
+  const session = await env.DB.prepare(
+    `SELECT u.id, u.email, u.display_name, u.created_at, u.last_login_at
+     FROM auth_sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.id = ? AND s.expires_at > ?`,
+  ).bind(sessionId, now).first();
+  if (!session) return { response: jsonResponse({ detail: "Sign in again to continue." }, 401) };
+  return { identity: session };
 }
 
-async function getUser(db, identity, recordLogin = false) {
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO users (id, email, display_name, created_at, last_login_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO NOTHING`,
-  ).bind(identity.id, identity.email, identity.displayName || identity.email, now, now).run();
-  if (recordLogin) {
-    await db.prepare("UPDATE users SET email = ?, last_login_at = ? WHERE id = ?")
-      .bind(identity.email, now, identity.id).run();
-  } else {
-    await db.prepare("UPDATE users SET email = ? WHERE id = ?")
-      .bind(identity.email, identity.id).run();
-  }
-  const user = await db.prepare(
-    "SELECT id, email, display_name, created_at, last_login_at FROM users WHERE id = ?",
-  ).bind(identity.id).first();
-  if (!user) throw new Error("User record was not available after the upsert.");
-  return user;
+function sessionCookie(sessionId, maxAgeSeconds = 60 * 60 * 24 * 30) {
+  return `tamizhi_session=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+}
+
+async function createSession(env, userId) {
+  const sessionId = randomBase64(32);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO auth_sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+  ).bind(sessionId, userId, now.toISOString(), expiresAt).run();
+  return { sessionId, expiresAt };
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function userResponse(user) {
@@ -460,10 +444,179 @@ export default {
         });
       }
 
+      if (url.pathname === "/api/auth/login" && request.method === "POST") {
+        let payload;
+        try {
+          payload = await request.json();
+        } catch {
+          return jsonResponse({ detail: "Request body must be valid JSON." }, 400);
+        }
+        const email = typeof payload?.email === "string" ? payload.email.trim().toLowerCase() : "";
+        const password = typeof payload?.password === "string" ? payload.password : "";
+        if (!email || !email.includes("@") || !password) {
+          return jsonResponse({ detail: "Enter a valid email and password." }, 400);
+        }
+        try {
+          const user = await env.DB.prepare(
+            "SELECT id, email, display_name, password_hash, created_at, last_login_at FROM users WHERE email = ?",
+          ).bind(email).first();
+          if (!user || !await verifyPassword(password, user.password_hash)) {
+            return jsonResponse({ detail: "Invalid email or password." }, 401);
+          }
+          const now = new Date().toISOString();
+          await env.DB.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").bind(now, user.id).run();
+          const { sessionId } = await createSession(env, user.id);
+          return new Response(JSON.stringify({
+            authenticated: true,
+            mode: "d1",
+            user: userResponse(user),
+          }), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+              "Set-Cookie": sessionCookie(sessionId),
+            },
+          });
+        } catch (error) {
+          console.error("D1 password sign-in failed", error);
+          return jsonResponse({ detail: "Sign-in is temporarily unavailable." }, 503);
+        }
+      }
+
+      if (url.pathname === "/api/auth/signup" && request.method === "POST") {
+        let payload;
+        try {
+          payload = await request.json();
+        } catch {
+          return jsonResponse({ detail: "Request body must be valid JSON." }, 400);
+        }
+        const email = typeof payload?.email === "string" ? payload.email.trim().toLowerCase() : "";
+        const password = typeof payload?.password === "string" ? payload.password : "";
+        const displayName = typeof payload?.display_name === "string" ? payload.display_name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH) : "";
+        if (!email || !email.includes("@") || !password) {
+          return jsonResponse({ detail: "Enter a valid email and password." }, 400);
+        }
+        if (password.length < 8) {
+          return jsonResponse({ detail: "Password must be at least 8 characters." }, 400);
+        }
+        try {
+          const existing = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
+          if (existing) return jsonResponse({ detail: "An account with this email already exists." }, 409);
+          const now = new Date().toISOString();
+          const id = crypto.randomUUID();
+          const passwordHash = await hashPassword(password);
+          await env.DB.prepare(
+            `INSERT INTO users (id, email, display_name, password_hash, created_at, last_login_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          ).bind(id, email, displayName || email, passwordHash, now, now).run();
+          const user = await env.DB.prepare(
+            "SELECT id, email, display_name, created_at, last_login_at FROM users WHERE id = ?",
+          ).bind(id).first();
+          const { sessionId } = await createSession(env, id);
+          return new Response(JSON.stringify({
+            authenticated: true,
+            mode: "d1",
+            user: userResponse(user),
+          }), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+              "Set-Cookie": sessionCookie(sessionId),
+            },
+          });
+        } catch (error) {
+          console.error("D1 account creation failed", error);
+          return jsonResponse({ detail: "Account creation is temporarily unavailable." }, 503);
+        }
+      }
+
+      if (url.pathname === "/api/auth/recover" && request.method === "POST") {
+        let payload;
+        try {
+          payload = await request.json();
+        } catch {
+          return jsonResponse({ detail: "Request body must be valid JSON." }, 400);
+        }
+        const email = typeof payload?.email === "string" ? payload.email.trim().toLowerCase() : "";
+        if (!email || !email.includes("@")) {
+          return jsonResponse({ detail: "Enter a valid email address." }, 400);
+        }
+        const user = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
+        if (user && env.RESEND_API_KEY) {
+          const token = randomBase64(32);
+          const tokenHash = await sha256Hex(token);
+          const now = new Date();
+          const expiresAt = new Date(now.getTime() + 60 * 60 * 1000).toISOString();
+          await env.DB.prepare(
+            "INSERT INTO password_reset_tokens (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+          ).bind(tokenHash, user.id, now.toISOString(), expiresAt).run();
+          const resetUrl = new URL("/?reset=", url.origin);
+          resetUrl.searchParams.set("token", token);
+          const response = await fetch("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.RESEND_API_KEY}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              from: env.RESEND_FROM || "Tamizhi <info@makelifeeasy.co.in>",
+              to: [email],
+              subject: "Reset your Tamizhi password",
+              html: `<p>Reset your Tamizhi password:</p><p><a href="${resetUrl.href}">Reset password</a></p><p>This link expires in one hour.</p>`,
+            }),
+          });
+          if (!response.ok) {
+            console.error("Resend password recovery failed", await response.text());
+            return jsonResponse({ detail: "Password recovery is temporarily unavailable." }, 503);
+          }
+        }
+        return jsonResponse({ sent: true });
+      }
+
+      if (url.pathname === "/api/auth/reset-password" && request.method === "POST") {
+        let payload;
+        try {
+          payload = await request.json();
+        } catch {
+          return jsonResponse({ detail: "Request body must be valid JSON." }, 400);
+        }
+        const token = typeof payload?.token === "string" ? payload.token : "";
+        const password = typeof payload?.password === "string" ? payload.password : "";
+        if (!token || password.length < 8) {
+          return jsonResponse({ detail: "The reset link is invalid or the password is too short." }, 400);
+        }
+        const tokenHash = await sha256Hex(token);
+        const reset = await env.DB.prepare(
+          "SELECT user_id FROM password_reset_tokens WHERE token_hash = ? AND used = 0 AND expires_at > ?",
+        ).bind(tokenHash, new Date().toISOString()).first();
+        if (!reset) return jsonResponse({ detail: "This password reset link is invalid or has expired." }, 400);
+        const passwordHash = await hashPassword(password);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE users SET password_hash = ?, last_login_at = ? WHERE id = ?")
+            .bind(passwordHash, new Date().toISOString(), reset.user_id),
+          env.DB.prepare("UPDATE password_reset_tokens SET used = 1 WHERE token_hash = ?").bind(tokenHash),
+          env.DB.prepare("DELETE FROM auth_sessions WHERE user_id = ?").bind(reset.user_id),
+        ]);
+        const { sessionId } = await createSession(env, reset.user_id);
+        const user = await env.DB.prepare(
+          "SELECT id, email, display_name, created_at, last_login_at FROM users WHERE id = ?",
+        ).bind(reset.user_id).first();
+        return new Response(JSON.stringify({ authenticated: true, mode: "d1", user: userResponse(user) }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "Set-Cookie": sessionCookie(sessionId),
+          },
+        });
+      }
+
       if (
         url.pathname === "/api/chat/stream" &&
         request.method === "POST" &&
-        !/^Bearer\s+\S+$/i.test(request.headers.get("Authorization") || "")
+        !cookieSessionId(request)
       ) {
         try {
           return await handleChat(request, env, null);
@@ -481,13 +634,22 @@ export default {
       if (auth.response) return auth.response;
 
       try {
-        const user = await getUser(env.DB, auth.identity, url.pathname === "/api/auth/session");
+        const user = auth.identity;
         if (url.pathname === "/api/auth/session") {
-          return jsonResponse({ authenticated: true, mode: "supabase", user: userResponse(user) });
+          return jsonResponse({ authenticated: true, mode: "d1", user: userResponse(user) });
         }
 
         if (url.pathname === "/api/auth/logout" && request.method === "POST") {
-          return jsonResponse({ logged_out: true });
+          const sessionId = cookieSessionId(request);
+          if (sessionId) await env.DB.prepare("DELETE FROM auth_sessions WHERE id = ?").bind(sessionId).run();
+          return new Response(JSON.stringify({ logged_out: true }), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+              "Set-Cookie": `tamizhi_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+            },
+          });
         }
 
         if (url.pathname === "/api/profile" && request.method === "PUT") {
@@ -557,12 +719,9 @@ export default {
     headers.delete("Content-Length");
     headers.delete("ETag");
     const html = await assetResponse.text();
-    const supabaseUrl = JSON.stringify(env.SUPABASE_URL || "").replaceAll("<", "\\u003c");
-    const publishableKey = JSON.stringify(env.SUPABASE_PUBLISHABLE_KEY || "").replaceAll("<", "\\u003c");
     const hostedScript =
-      `<script>window.TAMIZHI_WORKERS_AI = true; window.TAMIZHI_PDF_WORKER_SRC = "/pdf.worker.mjs"; window.TAMIZHI_SUPABASE_URL = ${supabaseUrl}; window.TAMIZHI_SUPABASE_PUBLISHABLE_KEY = ${publishableKey};</script>` +
-      '<script src="/static/document-parsers.bundle.js"></script>' +
-      '<script src="/static/supabase-client.bundle.js"></script>';
+      `<script>window.TAMIZHI_WORKERS_AI = true; window.TAMIZHI_PDF_WORKER_SRC = "/pdf.worker.mjs";</script>` +
+      '<script src="/static/document-parsers.bundle.js"></script>';
     const hostedApp = html.replace(/src="\/static\/app\.js([^"]*)"/, 'src="/static/app.bundle.js$1"');
     return new Response(hostedApp.replace("</head>", `${hostedScript}</head>`), {
       status: assetResponse.status,

@@ -58,15 +58,7 @@ function showAuthStatus(message) {
 }
 
 async function apiFetch(url, options = {}) {
-  if (!hostedMode || authMode === 'worker') return fetch(url, options);
-  const supabase = window.TamizhiSupabase;
-  if (!supabase) throw new Error('Account sign-in is not configured yet.');
-  const { data, error } = await supabase.auth.getSession();
-  if (error) throw error;
-  if (!data.session) throw new Error('Your sign-in has expired. Please sign in again.');
-  const headers = new Headers(options.headers || {});
-  headers.set('Authorization', `Bearer ${data.session.access_token}`);
-  return fetch(url, { ...options, headers });
+  return fetch(url, options);
 }
 
 function setAuthView(view) {
@@ -107,18 +99,12 @@ function setAuthView(view) {
 function openAuth(view = 'login') {
   setAuthView(view);
   if (hostedMode) document.body.classList.add('auth-open');
-  if (!window.TamizhiSupabase) showAuthError('Account sign-in is not configured yet.');
 }
 
-async function enterSupabaseSession(session) {
-  if (!session) throw new Error('Could not establish your sign-in. Please try again.');
+async function enterD1Session(data) {
+  if (!data?.authenticated) throw new Error(data.detail || 'Could not verify your account.');
   const previousMode = authMode;
-  authMode = 'supabase';
-  const response = await apiFetch('/api/auth/session');
-  const data = await response.json();
-  if (!response.ok || !data.authenticated) {
-    throw new Error(data.detail || 'Could not verify your account.');
-  }
+  authMode = 'd1';
   $('#auth-password').value = '';
   $('#auth-password-confirm').value = '';
   enterApp(data.user, data.mode, previousMode);
@@ -128,8 +114,8 @@ function enterApp(user, mode, previousMode = authMode) {
   if (
     hostedMode &&
     previousMode !== mode &&
-    ['worker', 'supabase'].includes(previousMode) &&
-    ['worker', 'supabase'].includes(mode)
+    ['worker', 'd1'].includes(previousMode) &&
+    ['worker', 'd1'].includes(mode)
   ) {
     activeConversationId = null;
     attachedDocuments = [];
@@ -173,27 +159,17 @@ function enterApp(user, mode, previousMode = authMode) {
 
 async function checkSession() {
   if (hostedMode) {
-    const supabase = window.TamizhiSupabase;
     setAuthView('login');
     enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
-    if (!supabase) {
-      return;
+    if (new URL(window.location.href).searchParams.get('token')) {
+      openAuth('update-password');
     }
-    supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        window.setTimeout(() => {
-          openAuth('update-password');
-        }, 0);
-      }
-    });
     try {
-      const { data, error } = await supabase.auth.getSession();
-      if (error) throw error;
-      if (data.session) await enterSupabaseSession(data.session);
+      const response = await fetch('/api/auth/session');
+      const data = await response.json();
+      if (response.ok && data.authenticated) enterApp(data.user, data.mode);
     } catch (error) {
-      console.error('Could not restore the Supabase session', error);
-      enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
-      notify('Could not restore your sign-in; continuing as a guest.');
+      console.error('Could not restore the D1 session', error);
     }
     return;
   }
@@ -217,43 +193,54 @@ $('#auth-form').addEventListener('submit', async (event) => {
   $('#auth-status').classList.add('hidden');
   if (hostedMode) {
     try {
-      const supabase = window.TamizhiSupabase;
-      if (!supabase) throw new Error('Account sign-in is not configured yet.');
       const email = $('#auth-username').value.trim().toLowerCase();
       const password = $('#auth-password').value;
       if (authView === 'signup') {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { display_name: $('#auth-display-name').value.trim() },
-            emailRedirectTo: `${window.location.origin}/`,
-          },
+        const response = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email,
+            password,
+            display_name: $('#auth-display-name').value.trim(),
+          }),
         });
-        if (error) throw error;
-        if (data.session) {
-          await enterSupabaseSession(data.session);
-        } else {
-          $('#auth-password').value = '';
-          showAuthStatus('Check your email for a verification link to finish creating your account.');
-        }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not create your account.');
+        await enterD1Session(data);
       } else if (authView === 'login') {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        await enterSupabaseSession(data.session);
-      } else if (authView === 'recover') {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/`,
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
         });
-        if (error) throw error;
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not sign in.');
+        await enterD1Session(data);
+      } else if (authView === 'recover') {
+        const response = await fetch('/api/auth/recover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not send the reset link.');
         showAuthStatus('If an account exists for this email, a password reset link is on its way.');
       } else if (authView === 'update-password') {
         if (password !== $('#auth-password-confirm').value) {
           throw new Error('The passwords do not match.');
         }
-        const { data, error } = await supabase.auth.updateUser({ password });
-        if (error) throw error;
-        await enterSupabaseSession(data.session);
+        const token = new URL(window.location.href).searchParams.get('token');
+        if (!token) throw new Error('This password reset link is invalid.');
+        const response = await fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token, password }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not update your password.');
+        await enterD1Session(data);
+        window.history.replaceState({}, '', '/');
       }
     } catch (error) {
       showAuthError(error.message || 'Could not complete the sign-in request.');
@@ -696,7 +683,7 @@ $('#profile-close').addEventListener('click', () => $('#profile-dialog').close()
 $('#guest-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#auth-close').addEventListener('click', () => document.body.classList.remove('auth-open'));
 $('#account-action').addEventListener('click', () => {
-  if (authMode === 'supabase') $('#profile-dialog').showModal();
+  if (authMode === 'd1') $('#profile-dialog').showModal();
   else openAuth('login');
 });
 $('#guest-sign-in').addEventListener('click', () => {
@@ -724,18 +711,9 @@ $('#profile-form').addEventListener('submit', async (event) => {
   }
 });
 $('#sign-out').addEventListener('click', async () => {
-  if (hostedMode && authMode === 'supabase') {
-    try {
-      const { error } = await window.TamizhiSupabase.auth.signOut();
-      if (error) throw error;
-    } catch (error) {
-      notify(error.message);
-      return;
-    }
-    $('#profile-dialog').close();
-    enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
-    return;
-  } else {
+  if (hostedMode && authMode === 'd1') {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+  } else if (!hostedMode) {
     await apiFetch('/api/auth/logout', { method: 'POST' });
   }
   $('#profile-dialog').close();
