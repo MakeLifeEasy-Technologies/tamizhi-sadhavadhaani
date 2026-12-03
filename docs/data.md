@@ -13,3 +13,18 @@ Place PDF, DOCX, TXT, Markdown, HTML, or EPUB files under `data/raw/books/` (sub
 Normalize Unicode consistently (Tamil text commonly uses composed and decomposed forms), preserve meaningful punctuation and paragraph boundaries, remove exact and near duplicates, and inspect samples for encoding errors and unwanted language contamination. Keep validation documents separate from training data to avoid leakage. Store manifests and scripts alongside the code when possible; do not commit private or restricted text.
 
 The starter does not select or download a dataset. Confirm rights and provenance for each source.
+
+## Hosted RAG knowledge base
+
+The hosted chat can retrieve relevant excerpts from `data/raw/books/` using Cloudflare Workers AI `@cf/baai/bge-m3` embeddings and Supabase Postgres with pgvector. The vector schema is in `supabase/migrations/0001_knowledge_vectors.sql`; apply it in the Supabase SQL Editor (or with the Supabase CLI) before indexing. The table is private to server credentials and the Worker calls a restricted similarity-search RPC.
+
+Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` in the shell running ingestion. Keep the service-role key and API token out of source control and browser configuration. Use a Cloudflare API token with Workers AI read/run permission and an account-level Supabase service-role key. Then run:
+
+```bash
+python -m pip install -e '.[documents]'
+python scripts/ingest_knowledge.py
+```
+
+The script extracts supported PDF, HTML, DOCX, EPUB, Markdown, and text sources, creates overlapping paragraph-aware chunks, embeds them in small batches, and replaces each source's old chunks in Supabase. It reports file names and counts, not document contents. Search embeddings must come from the same model as stored embeddings. The source files and generated vectors remain outside Git.
+
+For the Worker, configure `SUPABASE_URL` as a non-secret Worker variable and `SUPABASE_SERVICE_ROLE_KEY` with `npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY`. The app performs vector retrieval before generation and includes the top five excerpts as untrusted factual context. If retrieval is configured but fails, the request returns an error instead of silently answering without references. Without these Worker settings, the existing non-RAG chat remains active; `/api/status` reports `rag_enabled: false`.
