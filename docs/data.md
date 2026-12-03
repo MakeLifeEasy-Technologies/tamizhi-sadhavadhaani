@@ -27,4 +27,27 @@ python scripts/ingest_knowledge.py
 
 The script extracts supported PDF, HTML, DOCX, EPUB, Markdown, and text sources, creates overlapping paragraph-aware chunks, embeds them in small batches, and replaces each source's old chunks in Supabase. It reports file names and counts, not document contents. Search embeddings must come from the same model as stored embeddings. The source files and generated vectors remain outside Git.
 
-For the Worker, configure `SUPABASE_URL` as a non-secret Worker variable and `SUPABASE_SERVICE_ROLE_KEY` with `npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY`. The app performs vector retrieval before generation and includes the top five excerpts as untrusted factual context. If retrieval is configured but fails, the request returns an error instead of silently answering without references. Without these Worker settings, the existing non-RAG chat remains active; `/api/status` reports `rag_enabled: false`.
+In the Supabase Dashboard, open **SQL Editor**, paste and run `supabase/migrations/0001_knowledge_vectors.sql`, then copy the Project URL and service-role key from **Project Settings → API**. In a terminal at the repository root, enter the URL and key into the local environment without putting them in shell history:
+
+```bash
+read -r 'SUPABASE_URL?Supabase Project URL: '
+export SUPABASE_URL
+read -rs 'SUPABASE_SERVICE_ROLE_KEY?Supabase service-role key: '
+export SUPABASE_SERVICE_ROLE_KEY
+read -r 'CLOUDFLARE_ACCOUNT_ID?Cloudflare account ID: '
+export CLOUDFLARE_ACCOUNT_ID
+read -rs 'CLOUDFLARE_API_TOKEN?Cloudflare API token: '
+export CLOUDFLARE_API_TOKEN
+python3 -m pip install -e '.[documents]'
+python3 scripts/ingest_knowledge.py
+```
+
+Use a Cloudflare API token with Workers AI read/run permission. The local process uses these credentials to embed and upload the files; it does not put them in Git. For deployment, run `npx wrangler login`, then set the two Supabase values as Worker secrets so no secret is added to `wrangler.jsonc`:
+
+```bash
+npx wrangler secret put SUPABASE_URL
+npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+npm run deploy:cloudflare
+```
+
+Paste each value only into Wrangler's hidden prompt. The app performs vector retrieval before generation and includes the top five excerpts as untrusted factual context. If retrieval is configured but fails, the request returns an error instead of silently answering without references. Without these Worker secrets, the existing non-RAG chat remains active; `/api/status` reports `rag_enabled: false`.
