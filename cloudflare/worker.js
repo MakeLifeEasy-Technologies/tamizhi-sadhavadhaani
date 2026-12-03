@@ -345,6 +345,8 @@ function streamChatResponse(modelStream, context) {
 }
 
 async function handleChat(request, env, user) {
+  if (!user) return jsonResponse({ detail: "Sign in to continue." }, 401);
+
   let payload;
   try {
     payload = await request.json();
@@ -656,19 +658,6 @@ export default {
             "Set-Cookie": sessionCookie(sessionId),
           },
         });
-      }
-
-      if (
-        url.pathname === "/api/chat/stream" &&
-        request.method === "POST" &&
-        !cookieSessionId(request)
-      ) {
-        try {
-          return await handleChat(request, env, null);
-        } catch (error) {
-          console.error("Guest chat request failed", error);
-          return jsonResponse({ detail: "The request could not be completed." }, 500);
-        }
       }
 
       if (url.pathname === "/api/auth/session" && request.method !== "GET") {

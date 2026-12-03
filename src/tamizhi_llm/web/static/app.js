@@ -18,7 +18,6 @@ if (hostedMode) {
   document.body.classList.add('hosted-mode');
   $('.local-tag').textContent = 'CLOUD AI';
   $('#document-input').accept = '.pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx';
-  $('#auth-close').classList.remove('hidden');
   $('#auth-username-label').textContent = 'Email';
   $('#auth-username').type = 'email';
   $('#auth-username').name = 'email';
@@ -160,16 +159,22 @@ function enterApp(user, mode, previousMode = authMode) {
 async function checkSession() {
   if (hostedMode) {
     setAuthView('login');
-    enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
-    if (new URL(window.location.href).searchParams.get('token')) {
+    const hasResetToken = Boolean(new URL(window.location.href).searchParams.get('token'));
+    if (hasResetToken) {
       openAuth('update-password');
     }
     try {
       const response = await fetch('/api/auth/session');
       const data = await response.json();
       if (response.ok && data.authenticated) enterApp(data.user, data.mode);
+      else {
+        document.body.classList.remove('signed-in');
+        if (!hasResetToken) setAuthView('login');
+      }
     } catch (error) {
       console.error('Could not restore the D1 session', error);
+      document.body.classList.remove('signed-in');
+      if (!hasResetToken) showAuthError('Could not connect to the Tamizhi server.');
     }
     return;
   }
