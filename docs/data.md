@@ -18,26 +18,24 @@ The starter does not select or download a dataset. Confirm rights and provenance
 
 The hosted chat can retrieve relevant excerpts from `data/raw/books/` using Cloudflare Workers AI `@cf/baai/bge-m3` embeddings and Supabase Postgres with pgvector. The vector schema is in `supabase/migrations/0001_knowledge_vectors.sql`; apply it in the Supabase SQL Editor (or with the Supabase CLI) before indexing. The table is private to server credentials and the Worker calls a restricted similarity-search RPC.
 
-Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` in the shell running ingestion. Keep the service-role key and API token out of source control and browser configuration. Use a Cloudflare API token with Workers AI read/run permission and an account-level Supabase service-role key. Then run:
+Create a local `.env.rag` file in the repository root with `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`. The file is git-ignored. Use a Cloudflare API token with Workers AI read/run permission and an account-level Supabase service-role key. Then run:
 
 ```bash
-python -m pip install -e '.[documents]'
-python scripts/ingest_knowledge.py
+set -a
+source .env.rag
+set +a
+python3 -m pip install -e '.[documents]'
+python3 scripts/ingest_knowledge.py
 ```
 
 The script extracts supported PDF, HTML, DOCX, EPUB, Markdown, and text sources, creates overlapping paragraph-aware chunks, embeds them in small batches, and replaces each source's old chunks in Supabase. It reports file names and counts, not document contents. Search embeddings must come from the same model as stored embeddings. The source files and generated vectors remain outside Git.
 
-In the Supabase Dashboard, open **SQL Editor**, paste and run `supabase/migrations/0001_knowledge_vectors.sql`, then copy the Project URL and service-role key from **Project Settings → API**. In a terminal at the repository root, enter the URL and key into the local environment without putting them in shell history:
+In the Supabase Dashboard, open **SQL Editor**, paste and run `supabase/migrations/0001_knowledge_vectors.sql`, then add the Project URL and service-role key from **Project Settings → API** to `.env.rag`, along with your Cloudflare account ID and API token. In a terminal at the repository root, run:
 
 ```bash
-read -r 'SUPABASE_URL?Supabase Project URL: '
-export SUPABASE_URL
-read -rs 'SUPABASE_SERVICE_ROLE_KEY?Supabase service-role key: '
-export SUPABASE_SERVICE_ROLE_KEY
-read -r 'CLOUDFLARE_ACCOUNT_ID?Cloudflare account ID: '
-export CLOUDFLARE_ACCOUNT_ID
-read -rs 'CLOUDFLARE_API_TOKEN?Cloudflare API token: '
-export CLOUDFLARE_API_TOKEN
+set -a
+source .env.rag
+set +a
 python3 -m pip install -e '.[documents]'
 python3 scripts/ingest_knowledge.py
 ```

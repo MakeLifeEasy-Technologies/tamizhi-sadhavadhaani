@@ -20,6 +20,7 @@ models/.cache/
 *.log
 node_modules
 /.wrangler/
+/.env.rag
 src/tamizhi_llm/web/static/app.bundle.js
 src/tamizhi_llm/web/static/document-parsers.bundle.js
 src/tamizhi_llm/web/static/supabase-client.bundle.js
