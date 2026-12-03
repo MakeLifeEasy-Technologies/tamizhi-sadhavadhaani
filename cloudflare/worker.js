@@ -608,7 +608,7 @@ export default {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              from: env.RESEND_FROM || "Tamizhi <info@makelifeeasy.co.in>",
+              from: env.RESEND_FROM || "info@makelifeeasy.co.in",
               to: [email],
               subject: "Reset your Tamizhi password",
               html: `<p>Reset your Tamizhi password:</p><p><a href="${resetUrl.href}">Reset password</a></p><p>This link expires in one hour.</p>`,

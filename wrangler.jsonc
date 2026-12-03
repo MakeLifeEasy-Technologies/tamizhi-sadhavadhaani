@@ -20,7 +20,7 @@
 		]
 	},
 	"vars": {
-		"RESEND_FROM": "Tamizhi <info@makelifeeasy.co.in>"
+		"RESEND_FROM": "info@makelifeeasy.co.in"
 	},
 	"ai": {
 		"binding": "AI"
