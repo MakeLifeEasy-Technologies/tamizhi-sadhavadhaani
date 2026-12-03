@@ -4,26 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <link rel="stylesheet" href="/static/styles.css?v=8">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
     <form class="auth-card" id="auth-form">
+      <button class="dialog-close hidden" id="auth-close" type="button" aria-label="Close sign in">×</button>
       <div class="brand"><span class="brand-mark">த</span><span>Tamizhi</span></div>
-      <p class="eyebrow" id="auth-eyebrow">YOUR PRIVATE TAMIL AI WORKSPACE</p>
+      <p class="eyebrow" id="auth-eyebrow">TAMIL AI WORKSPACE</p>
       <h1 id="auth-title">Welcome back</h1>
       <p class="auth-copy" id="auth-copy">Sign in to continue to your conversations.</p>
-      <label class="field-label" for="auth-username">Username</label>
-      <input id="auth-username" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+      <div id="auth-email-row">
+        <label class="field-label" id="auth-username-label" for="auth-username">Username</label>
+        <input id="auth-username" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+      </div>
       <div id="signup-name-row" class="hidden">
         <label class="field-label" for="auth-display-name">Display name</label>
         <input id="auth-display-name" name="display_name" autocomplete="name" maxlength="80">
       </div>
-      <label class="field-label" for="auth-password">Password</label>
-      <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="10" required>
+      <div id="auth-password-row">
+        <label class="field-label" for="auth-password">Password</label>
+        <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="10" required>
+      </div>
+      <div id="password-confirm-row" class="hidden">
+        <label class="field-label" for="auth-password-confirm">Confirm password</label>
+        <input id="auth-password-confirm" name="password_confirm" type="password" autocomplete="new-password" minlength="10">
+      </div>
       <p class="auth-error hidden" id="auth-error" role="alert"></p>
+      <p class="auth-notice hidden" id="auth-status" role="status"></p>
       <button class="auth-submit" id="auth-submit">Sign in</button>
-      <p class="auth-switch" id="auth-switch-row">New here? <button type="button" id="auth-switch">Create an account</button></p>
+      <p class="auth-switch hidden" id="auth-forgot-row"><button type="button" id="auth-forgot">Forgot password?</button></p>
+      <p class="auth-switch" id="auth-switch-row"><span id="auth-switch-copy">New here?</span> <button type="button" id="auth-switch">Create an account</button></p>
     </form>
   </main>
   <div class="app-shell">
@@ -46,7 +57,7 @@
       <header class="topbar">
         <div class="mobile-brand"><span class="brand-mark">த</span> Tamizhi</div>
         <div class="model-picker"><span class="status-dot" id="model-dot"></span><span id="model-label">Tamizhi AI · checking</span></div>
-        <div class="topbar-right"><span class="local-tag">LOCAL MODEL</span></div>
+        <div class="topbar-right"><button class="conversation-download hidden" id="download-conversation" type="button" aria-label="Download conversation as Markdown">Download .md</button><button class="account-action" id="account-action" type="button">Sign in</button><span class="local-tag">LOCAL MODEL</span></div>
       </header>
 
       <section class="view chat-view" id="chat-view">
@@ -66,7 +77,7 @@
           <form class="composer" id="chat-form">
             <div class="attachment-list hidden" id="attachment-list" aria-live="polite"></div>
             <textarea id="message-input" rows="1" placeholder="Message in Tamil, English, or Tanglish…" aria-label="Message"></textarea>
-            <div class="composer-bottom"><div class="composer-tools"><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".txt,.md,.markdown,.html,.htm,.pdf,.docx,.epub" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
+            <div class="composer-bottom"><div class="composer-tools"><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
           </form>
           <p class="disclaimer">AI responses can be wrong. Verify important information.</p>
         </div>
@@ -92,16 +103,24 @@
   <dialog class="profile-dialog" id="profile-dialog">
     <form id="profile-form" class="profile-card">
       <button class="dialog-close" id="profile-close" type="button" aria-label="Close">×</button>
-      <p class="eyebrow">YOUR ACCOUNT</p>
-      <h2>Profile</h2>
-      <label class="field-label" for="profile-username">Username</label>
-      <input id="profile-username" readonly>
-      <label class="field-label" for="profile-display-name">Display name</label>
-      <input id="profile-display-name" maxlength="80" required>
-      <div class="profile-actions"><button class="auth-submit" type="submit" id="profile-save">Save profile</button><button class="signout-button" type="button" id="sign-out">Sign out</button></div>
+      <p class="eyebrow" id="profile-eyebrow">YOUR ACCOUNT</p>
+      <h2 id="profile-title">Profile</h2>
+      <p class="auth-copy hidden" id="guest-account-message">You are using Tamizhi as a guest. Chats are saved only in this browser. Sign in or create an account to sync your history across devices.</p>
+      <div class="guest-account-actions hidden" id="guest-account-actions">
+        <button class="auth-submit" id="guest-sign-in" type="button">Sign in</button>
+        <button class="auth-submit" id="guest-sign-up" type="button">Create account</button>
+      </div>
+      <div id="profile-account-fields">
+        <label class="field-label" for="profile-username">Username</label>
+        <input id="profile-username" readonly>
+        <label class="field-label" for="profile-display-name">Display name</label>
+        <input id="profile-display-name" maxlength="80" required>
+        <div class="profile-actions"><button class="auth-submit" type="submit" id="profile-save">Save profile</button><button class="signout-button" type="button" id="sign-out">Sign out</button></div>
+      </div>
+      <button class="auth-submit hidden" type="button" id="guest-close">Close</button>
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

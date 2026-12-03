@@ -14,6 +14,7 @@ class LocalGGUFChatClient:
             os.environ.get("TAMIZHI_MODEL_PATH", "models/Qwen3-8B-Q4_K_M.gguf")
         )
         self.context_length = int(os.environ.get("TAMIZHI_CONTEXT_LENGTH", "8192"))
+        self.gpu_layers = int(os.environ.get("TAMIZHI_GPU_LAYERS", "-1"))
         self._load_lock = threading.Lock()
         self._generation_lock = threading.Lock()
         self._model: Any | None = None
@@ -50,7 +51,7 @@ class LocalGGUFChatClient:
             self._model = Llama(
                 model_path=str(self.model_path),
                 n_ctx=self.context_length,
-                n_gpu_layers=-1,
+                n_gpu_layers=self.gpu_layers,
                 verbose=False,
             )
         return self._model

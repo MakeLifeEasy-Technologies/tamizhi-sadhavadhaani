@@ -11,7 +11,7 @@ from typing import Any
 
 from tamizhi_llm.config import AppConfig
 from tamizhi_llm.data.accounts import AccountStore
-from tamizhi_llm.data.conversations import ConversationStore
+from tamizhi_llm.data.conversations import ConversationStore, R2ConversationStore
 from tamizhi_llm.data.documents import _clean, _extract
 from tamizhi_llm.data.thirukkural import answer_thirukkural_request
 from tamizhi_llm.inference.local_gguf import LocalGGUFChatClient
@@ -38,10 +38,10 @@ def _tamil_chat_capability_reply(message: str) -> str | None:
 
 
 class LocalModelService:
-    def __init__(self) -> None:
+    def __init__(self, conversations: ConversationStore | R2ConversationStore | None = None) -> None:
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
-        self.conversations = ConversationStore()
+        self.conversations = conversations if conversations is not None else ConversationStore()
         self.llm = LocalGGUFChatClient()
         self.training: dict[str, Any] = {
             "state": "idle",
@@ -285,7 +285,16 @@ def create_app():
         )
 
     app = FastAPI(title="Tamizhi LLM", docs_url=None, redoc_url=None)
-    service = LocalModelService()
+    conversation_backend = os.environ.get("TAMIZHI_CONVERSATIONS_BACKEND", "filesystem").strip().lower()
+    if conversation_backend == "filesystem":
+        conversations = ConversationStore()
+    elif conversation_backend == "r2":
+        conversations = R2ConversationStore.from_environment()
+    else:
+        raise RuntimeError(
+            "TAMIZHI_CONVERSATIONS_BACKEND must be either 'filesystem' or 'r2'"
+        )
+    service = LocalModelService(conversations)
     accounts = AccountStore()
     trainer_users = {
         value.strip()

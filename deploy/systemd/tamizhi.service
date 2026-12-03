@@ -1,0 +1,23 @@
+[Unit]
+Description=Tamizhi AI web application
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=tamizhi
+Group=tamizhi
+WorkingDirectory=/srv/tamizhi/app
+EnvironmentFile=/etc/tamizhi/tamizhi.env
+ExecStart=/srv/tamizhi/app/.venv/bin/python -m tamizhi_llm serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/tamizhi/app
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,36 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "tamizhi-ai",
+	"main": "cloudflare/worker.js",
+	"compatibility_date": "2026-11-28",
+	"workers_dev": false,
+	"routes": [
+		{
+			"pattern": "ai.makelifeeasy.co.in",
+			"custom_domain": true
+		}
+	],
+	"assets": {
+		"directory": "./src/tamizhi_llm/web/static",
+		"binding": "ASSETS",
+		"run_worker_first": [
+			"/",
+			"/static/*",
+			"/api/*"
+		]
+	},
+	"vars": {
+		"RESEND_FROM": "Tamizhi <info@makelifeeasy.co.in>"
+	},
+	"ai": {
+		"binding": "AI"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "tamizhi-ai",
+			"database_id": "4cd96bb6-4a70-484e-be25-c40955e02624",
+			"migrations_dir": "cloudflare/migrations"
+		}
+	]
+}

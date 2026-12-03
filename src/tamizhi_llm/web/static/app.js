@@ -11,48 +11,168 @@ let activeConversationId = null;
 let attachedDocuments = [];
 let authMode = 'local';
 let authView = 'login';
+const hostedMode = window.TAMIZHI_WORKERS_AI === true;
+const hostedHistoryKey = 'tamizhi-workers-ai-history';
+
+if (hostedMode) {
+  document.body.classList.add('hosted-mode');
+  $('.local-tag').textContent = 'CLOUD AI';
+  $('#document-input').accept = '.pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx';
+  $('#auth-close').classList.remove('hidden');
+  $('#auth-username-label').textContent = 'Email';
+  $('#auth-username').type = 'email';
+  $('#auth-username').name = 'email';
+  $('#auth-username').autocomplete = 'email';
+  $('#auth-username').removeAttribute('minlength');
+  $('#auth-username').removeAttribute('maxlength');
+} else {
+  $('#account-action').classList.add('hidden');
+}
+
+function readHostedConversations() {
+  const saved = localStorage.getItem(hostedHistoryKey);
+  if (!saved) return [];
+  const conversations = JSON.parse(saved);
+  if (!Array.isArray(conversations)) throw new Error('Saved chat history is invalid.');
+  return conversations;
+}
+
+function saveHostedConversation(conversation) {
+  const conversations = readHostedConversations().filter((item) => item.id !== conversation.id);
+  conversations.unshift(conversation);
+  localStorage.setItem(hostedHistoryKey, JSON.stringify(conversations.slice(0, 30)));
+}
 
 function showAuthError(message) {
   const error = $('#auth-error');
   error.textContent = message;
   error.classList.remove('hidden');
+  $('#auth-status').classList.add('hidden');
+}
+
+function showAuthStatus(message) {
+  const status = $('#auth-status');
+  status.textContent = message;
+  status.classList.remove('hidden');
+  $('#auth-error').classList.add('hidden');
+}
+
+async function apiFetch(url, options = {}) {
+  return fetch(url, options);
 }
 
 function setAuthView(view) {
   authView = view;
   const signup = view === 'signup';
-  $('#auth-title').textContent = signup ? 'Create your account' : 'Welcome back';
-  $('#auth-copy').textContent = signup
-    ? 'Create a private account for your chats and profile.'
-    : 'Sign in to continue to your conversations.';
-  $('#auth-eyebrow').textContent = signup ? 'YOUR PRIVATE TAMIL AI WORKSPACE' : 'TAMIL AI WORKSPACE';
-  $('#auth-submit').textContent = signup ? 'Create account' : 'Sign in';
+  const recovery = view === 'recover';
+  const updatePassword = view === 'update-password';
+  const content = {
+    login: ['Welcome back', 'Sign in to continue to your conversations.', 'TAMIL AI WORKSPACE', 'Sign in'],
+    signup: ['Create your account', 'Create an account to save your chats and profile.', 'YOUR PRIVATE TAMIL AI WORKSPACE', 'Create account'],
+    recover: ['Reset your password', 'We will email you a link to reset your password.', 'ACCOUNT RECOVERY', 'Send reset link'],
+    'update-password': ['Choose a new password', 'Set a new password for your Tamizhi account.', 'ACCOUNT RECOVERY', 'Update password'],
+  }[view];
+  $('#auth-title').textContent = content[0];
+  $('#auth-copy').textContent = content[1];
+  $('#auth-eyebrow').textContent = content[2];
+  $('#auth-submit').textContent = content[3];
   $('#signup-name-row').classList.toggle('hidden', !signup);
   $('#auth-display-name').required = signup;
-  $('#auth-password').autocomplete = signup ? 'new-password' : 'current-password';
-  $('#auth-switch-row').innerHTML = signup
-    ? 'Already have an account? <button type="button" id="auth-switch">Sign in</button>'
-    : 'New here? <button type="button" id="auth-switch">Create an account</button>';
-  $('#auth-switch').addEventListener('click', () => setAuthView(signup ? 'login' : 'signup'));
+  $('#auth-email-row').classList.toggle('hidden', updatePassword);
+  $('#auth-username').required = !updatePassword;
+  $('#auth-username').disabled = updatePassword;
+  $('#auth-password-row').classList.toggle('hidden', recovery);
+  $('#auth-password').required = !recovery;
+  $('#auth-password').autocomplete = signup || updatePassword ? 'new-password' : 'current-password';
+  $('#password-confirm-row').classList.toggle('hidden', !updatePassword);
+  $('#auth-password-confirm').required = updatePassword;
+  $('#auth-switch-row').classList.toggle('hidden', updatePassword);
+  $('#auth-switch-copy').textContent = signup
+    ? 'Already have an account?'
+    : recovery ? 'Remembered your password?' : 'New here?';
+  $('#auth-switch').textContent = signup || recovery ? 'Sign in' : 'Create an account';
+  $('#auth-forgot-row').classList.toggle('hidden', !hostedMode || view !== 'login');
   $('#auth-error').classList.add('hidden');
+  $('#auth-status').classList.add('hidden');
 }
 
-function enterApp(user, mode) {
+function openAuth(view = 'login') {
+  setAuthView(view);
+  if (hostedMode) document.body.classList.add('auth-open');
+}
+
+async function enterD1Session(data) {
+  if (!data?.authenticated) throw new Error(data.detail || 'Could not verify your account.');
+  const previousMode = authMode;
+  authMode = 'd1';
+  $('#auth-password').value = '';
+  $('#auth-password-confirm').value = '';
+  enterApp(data.user, data.mode, previousMode);
+}
+
+function enterApp(user, mode, previousMode = authMode) {
+  if (
+    hostedMode &&
+    previousMode !== mode &&
+    ['worker', 'd1'].includes(previousMode) &&
+    ['worker', 'd1'].includes(mode)
+  ) {
+    activeConversationId = null;
+    attachedDocuments = [];
+    clearMessages();
+    welcome.classList.remove('hidden');
+  }
   authMode = mode;
   document.body.classList.add('signed-in');
-  $('#profile-name').textContent = user.display_name || user.username;
-  $('#profile-handle').textContent = mode === 'proxy' ? 'Managed sign-in' : `@${user.username}`;
-  $('#profile-avatar').textContent = (user.display_name || user.username || 'த').trim().slice(0, 1).toUpperCase();
+  document.body.classList.remove('auth-open');
+  const isGuest = mode === 'worker';
+  $('#profile-name').textContent = isGuest ? 'Guest mode' : user.display_name || user.username;
+  const managed = mode === 'proxy' || isGuest;
+  $('#profile-handle').textContent = mode === 'worker'
+    ? 'Chats stay in this browser'
+    : mode === 'proxy' ? 'Managed sign-in' : user.email || user.username;
+  $('#profile-avatar').textContent = isGuest
+    ? 'G'
+    : (user.display_name || user.username || 'த').trim().slice(0, 1).toUpperCase();
   $('#profile-username').value = user.username;
   $('#profile-display-name').value = user.display_name || user.username;
-  $('#profile-display-name').readOnly = mode === 'proxy';
-  $('#profile-save').classList.toggle('hidden', mode === 'proxy');
-  $('#sign-out').classList.toggle('hidden', mode === 'proxy');
+  $('#profile-display-name').readOnly = managed;
+  $('#profile-save').classList.toggle('hidden', managed);
+  $('#sign-out').classList.toggle('hidden', managed);
+  $('#profile-eyebrow').textContent = isGuest ? 'GUEST MODE' : 'YOUR ACCOUNT';
+  $('#profile-title').textContent = isGuest ? 'Guest session' : 'Profile';
+  $('#guest-account-message').classList.toggle('hidden', !isGuest);
+  $('#guest-account-actions').classList.toggle('hidden', !isGuest);
+  $('#profile-account-fields').classList.toggle('hidden', isGuest);
+  $('#guest-close').classList.toggle('hidden', !isGuest);
+  $('#account-action').textContent = isGuest ? 'Sign in' : 'Account';
+  $('.sidebar-note').textContent = isGuest
+    ? 'Guest chats stay in this browser.'
+    : 'Private chats are saved to your account.';
+  $('#profile-open').setAttribute(
+    'aria-label',
+    isGuest ? 'Guest session and account options' : 'Open profile',
+  );
   refreshStatus();
   refreshConversations();
 }
 
 async function checkSession() {
+  if (hostedMode) {
+    setAuthView('login');
+    enterApp({ username: 'Guest', display_name: 'Guest' }, 'worker');
+    if (new URL(window.location.href).searchParams.get('token')) {
+      openAuth('update-password');
+    }
+    try {
+      const response = await fetch('/api/auth/session');
+      const data = await response.json();
+      if (response.ok && data.authenticated) enterApp(data.user, data.mode);
+    } catch (error) {
+      console.error('Could not restore the D1 session', error);
+    }
+    return;
+  }
   try {
     const response = await fetch('/api/auth/session');
     const data = await response.json();
@@ -68,13 +188,72 @@ async function checkSession() {
 
 $('#auth-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  $('#auth-submit').disabled = true;
+  $('#auth-error').classList.add('hidden');
+  $('#auth-status').classList.add('hidden');
+  if (hostedMode) {
+    try {
+      const email = $('#auth-username').value.trim().toLowerCase();
+      const password = $('#auth-password').value;
+      if (authView === 'signup') {
+        const response = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email,
+            password,
+            display_name: $('#auth-display-name').value.trim(),
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not create your account.');
+        await enterD1Session(data);
+      } else if (authView === 'login') {
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not sign in.');
+        await enterD1Session(data);
+      } else if (authView === 'recover') {
+        const response = await fetch('/api/auth/recover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not send the reset link.');
+        showAuthStatus('If an account exists for this email, a password reset link is on its way.');
+      } else if (authView === 'update-password') {
+        if (password !== $('#auth-password-confirm').value) {
+          throw new Error('The passwords do not match.');
+        }
+        const token = new URL(window.location.href).searchParams.get('token');
+        if (!token) throw new Error('This password reset link is invalid.');
+        const response = await fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token, password }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not update your password.');
+        await enterD1Session(data);
+        window.history.replaceState({}, '', '/');
+      }
+    } catch (error) {
+      showAuthError(error.message || 'Could not complete the sign-in request.');
+    } finally {
+      $('#auth-submit').disabled = false;
+    }
+    return;
+  }
   const payload = {
     username: $('#auth-username').value,
     password: $('#auth-password').value,
   };
   if (authView === 'signup') payload.display_name = $('#auth-display-name').value;
-  $('#auth-submit').disabled = true;
-  $('#auth-error').classList.add('hidden');
   try {
     const response = await fetch(`/api/auth/${authView}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
@@ -90,6 +269,11 @@ $('#auth-form').addEventListener('submit', async (event) => {
   }
 });
 
+$('#auth-switch').addEventListener('click', () => {
+  setAuthView(authView === 'signup' || authView === 'recover' ? 'login' : 'signup');
+});
+$('#auth-forgot').addEventListener('click', () => setAuthView('recover'));
+
 function notify(message) {
   toast.textContent = message;
   toast.classList.add('show');
@@ -103,45 +287,54 @@ function setView(view) {
   document.querySelectorAll('.side-link').forEach((button) => {
     button.classList.toggle('active', button.dataset.view === view);
   });
+  updateConversationDownloadButton();
 }
 
-function addMessage(role, text, { allowDownload = false } = {}) {
+function addMessage(role, text) {
   welcome.classList.add('hidden');
   const row = document.createElement('div');
   row.className = `message ${role}`;
-  if (role === 'assistant' && allowDownload) {
-    const avatar = document.createElement('div');
-    avatar.className = 'message-avatar';
-    avatar.textContent = 'த';
-    row.append(avatar);
-  }
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   bubble.textContent = text;
   row.append(bubble);
-  if (role === 'assistant') {
-    const downloadButton = document.createElement('button');
-    downloadButton.className = 'artifact-download';
-    downloadButton.type = 'button';
-    downloadButton.textContent = 'Download .md';
-    downloadButton.hidden = !text;
-    downloadButton.addEventListener('click', () => downloadArtifact(bubble.textContent));
-    row.append(downloadButton);
-    bubble.downloadButton = downloadButton;
-  }
   conversation.append(row);
   conversation.scrollTop = conversation.scrollHeight;
   return bubble;
 }
 
-function downloadArtifact(text) {
+function downloadArtifact(text, filename) {
   const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'tamizhi-response.md';
+  link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function updateConversationDownloadButton() {
+  const hasAssistantResponse = !chatView.classList.contains('hidden')
+    && [...conversation.querySelectorAll('.message.assistant .bubble')]
+      .some((bubble) => bubble.textContent.trim());
+  $('#download-conversation').classList.toggle('hidden', !hasAssistantResponse);
+}
+
+function downloadConversation() {
+  const entries = [...conversation.querySelectorAll('.message')].map((row) => {
+    const bubble = row.querySelector('.bubble');
+    const text = bubble?.textContent.trim();
+    if (!text) return '';
+    const role = row.classList.contains('user') ? 'You' : 'Tamizhi AI';
+    return `## ${role}\n\n${text}`;
+  }).filter(Boolean);
+  if (!entries.length) return;
+
+  const firstUserMessage = conversation.querySelector('.message.user .bubble')?.textContent.trim();
+  const title = firstUserMessage?.replace(/\s+/g, ' ').slice(0, 60) || 'Tamizhi conversation';
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  const filename = `${slug || `conversation-${activeConversationId?.slice(0, 8) || 'draft'}`}.md`;
+  downloadArtifact(`# ${title}\n\n${entries.join('\n\n---\n\n')}\n`, filename);
 }
 
 function renderAttachments() {
@@ -172,6 +365,31 @@ async function uploadDocuments(files) {
       notify('Attach up to 3 documents per message.');
       break;
     }
+    if (file.size > 10 * 1024 * 1024) {
+      notify(`${file.name}: files must be 10 MB or smaller.`);
+      continue;
+    }
+    if (hostedMode) {
+      try {
+        if (!window.TamizhiDocumentParsers?.extract) {
+          throw new Error('Document support is not ready. Refresh the page and try again.');
+        }
+        const extracted = await window.TamizhiDocumentParsers.extract(file);
+        const truncated = extracted.length > 20000;
+        const text = extracted.slice(0, 20000);
+        if (!text.trim()) {
+          notify(`${file.name}: no readable text was found.`);
+          continue;
+        }
+        attachedDocuments.push({ name: file.name, text });
+        renderAttachments();
+        if (truncated) notify(`${file.name}: only the first 20,000 characters will be used.`);
+        continue;
+      } catch (error) {
+        notify(`${file.name}: ${error.message}`);
+        continue;
+      }
+    }
     const formData = new FormData();
     formData.append('file', file);
     try {
@@ -194,21 +412,52 @@ async function uploadDocuments(files) {
 async function sendMessage(text) {
   const message = text.trim();
   if (!message) return;
-  const allowDownload = /\b(download|export|save as|markdown file|\.md)\b/i.test(message);
   const documents = attachedDocuments.slice();
   const visibleMessage = documents.length
     ? `${message}\n\nAttached: ${documents.map((document) => document.name).join(', ')}`
     : message;
+  let hostedConversation = null;
+  if (hostedMode && authMode === 'worker') {
+    try {
+      const conversations = readHostedConversations();
+      hostedConversation = conversations.find((item) => item.id === activeConversationId) || {
+        id: crypto.randomUUID(),
+        title: message.replace(/\s+/g, ' ').slice(0, 80) || 'New chat',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        messages: [],
+      };
+      hostedConversation.messages.push({
+        role: 'user',
+        content: visibleMessage,
+        created_at: new Date().toISOString(),
+      });
+      hostedConversation.messages = hostedConversation.messages.slice(-30);
+      hostedConversation.updated_at = new Date().toISOString();
+      activeConversationId = hostedConversation.id;
+      saveHostedConversation(hostedConversation);
+    } catch (error) {
+      notify(`Could not save this chat in the browser: ${error.message}`);
+      return;
+    }
+  }
   addMessage('user', visibleMessage);
   input.value = '';
   input.style.height = 'auto';
   sendButton.disabled = true;
-  const responseBubble = addMessage('assistant', '', { allowDownload });
+  const responseBubble = addMessage('assistant', '');
   try {
-    const response = await fetch('/api/chat/stream', {
+    const response = await apiFetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, conversation_id: activeConversationId, documents }),
+      body: JSON.stringify({
+        message,
+        conversation_id: activeConversationId,
+        documents,
+        ...(hostedMode && authMode === 'worker'
+          ? { history: hostedConversation.messages.slice(0, -1).slice(-12) }
+          : {}),
+      }),
     });
     if (!response.ok) {
       const data = await response.json();
@@ -237,9 +486,17 @@ async function sendMessage(text) {
         throw new Error(payload.message || 'The model request failed.');
       } else if (eventName === 'done') {
         completed = true;
-        if (responseBubble.downloadButton && responseBubble.textContent.trim()) {
-          responseBubble.downloadButton.hidden = false;
+        if (hostedConversation) {
+          hostedConversation.messages.push({
+            role: 'assistant',
+            content: responseBubble.textContent,
+            created_at: new Date().toISOString(),
+          });
+          hostedConversation.messages = hostedConversation.messages.slice(-30);
+          hostedConversation.updated_at = new Date().toISOString();
+          saveHostedConversation(hostedConversation);
         }
+        updateConversationDownloadButton();
       }
     };
     while (true) {
@@ -271,7 +528,7 @@ async function sendMessage(text) {
 
 async function refreshStatus() {
   try {
-    const response = await fetch('/api/status');
+    const response = await apiFetch('/api/status');
     const status = await response.json();
     $('#model-dot').classList.toggle('ready', status.chat_model_available);
     $('#model-label').textContent = `Tamizhi AI · ${status.chat_model_available ? 'ready' : 'offline'}`;
@@ -297,13 +554,19 @@ async function refreshStatus() {
 
 function clearMessages() {
   conversation.querySelectorAll('.message').forEach((message) => message.remove());
+  updateConversationDownloadButton();
 }
 
 async function refreshConversations() {
   try {
-    const response = await fetch('/api/conversations');
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Could not load chat history');
+    let data;
+    if (hostedMode && authMode === 'worker') {
+      data = readHostedConversations();
+    } else {
+      const response = await apiFetch('/api/conversations');
+      data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load chat history');
+    }
     historyList.replaceChildren();
     if (!data.length) {
       const empty = document.createElement('div');
@@ -335,13 +598,25 @@ async function refreshConversations() {
 
 async function loadConversation(id) {
   try {
-    const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Could not load this conversation');
+    let data;
+    if (hostedMode && authMode === 'worker') {
+      data = readHostedConversations().find((item) => item.id === id);
+      if (!data) throw new Error('Could not find this chat in browser storage.');
+    } else {
+      const response = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`);
+      data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load this conversation');
+    }
     activeConversationId = data.id;
     clearMessages();
     welcome.classList.add('hidden');
-    data.messages.forEach((message) => addMessage(message.role, message.content));
+    data.messages.forEach((message) => {
+      const attachmentNote = message.attachments?.length
+        ? `\n\nAttached: ${message.attachments.join(', ')}`
+        : '';
+      addMessage(message.role, `${message.content}${attachmentNote}`);
+    });
+    updateConversationDownloadButton();
     attachedDocuments = [];
     renderAttachments();
     setView('chat');
@@ -354,9 +629,14 @@ async function loadConversation(id) {
 async function deleteConversation(id) {
   if (!window.confirm('Delete this saved conversation?')) return;
   try {
-    const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Could not delete this conversation');
+    if (hostedMode && authMode === 'worker') {
+      const conversations = readHostedConversations().filter((item) => item.id !== id);
+      localStorage.setItem(hostedHistoryKey, JSON.stringify(conversations));
+    } else {
+      const response = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not delete this conversation');
+    }
     if (activeConversationId === id) {
       activeConversationId = null;
       clearMessages();
@@ -377,6 +657,7 @@ $('#new-chat').addEventListener('click', () => {
   welcome.classList.remove('hidden');
   setView('chat');
 });
+$('#download-conversation').addEventListener('click', downloadConversation);
 $('#chat-form').addEventListener('submit', (event) => {
   event.preventDefault();
   sendMessage(input.value);
@@ -399,10 +680,24 @@ $('#document-input').addEventListener('change', async (event) => {
 });
 $('#profile-open').addEventListener('click', () => $('#profile-dialog').showModal());
 $('#profile-close').addEventListener('click', () => $('#profile-dialog').close());
+$('#guest-close').addEventListener('click', () => $('#profile-dialog').close());
+$('#auth-close').addEventListener('click', () => document.body.classList.remove('auth-open'));
+$('#account-action').addEventListener('click', () => {
+  if (authMode === 'd1') $('#profile-dialog').showModal();
+  else openAuth('login');
+});
+$('#guest-sign-in').addEventListener('click', () => {
+  $('#profile-dialog').close();
+  openAuth('login');
+});
+$('#guest-sign-up').addEventListener('click', () => {
+  $('#profile-dialog').close();
+  openAuth('signup');
+});
 $('#profile-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try {
-    const response = await fetch('/api/profile', {
+    const response = await apiFetch('/api/profile', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ display_name: $('#profile-display-name').value }),
     });
@@ -416,7 +711,11 @@ $('#profile-form').addEventListener('submit', async (event) => {
   }
 });
 $('#sign-out').addEventListener('click', async () => {
-  await fetch('/api/auth/logout', { method: 'POST' });
+  if (hostedMode && authMode === 'd1') {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+  } else if (!hostedMode) {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+  }
   $('#profile-dialog').close();
   document.body.classList.remove('signed-in');
   activeConversationId = null;
@@ -430,7 +729,7 @@ $('#start-training').addEventListener('click', async () => {
   }
   $('#start-training').disabled = true;
   try {
-    const response = await fetch('/api/train', {
+    const response = await apiFetch('/api/train', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ steps }),
@@ -445,6 +744,8 @@ $('#start-training').addEventListener('click', async () => {
   }
 });
 checkSession();
-window.setInterval(() => {
-  if (document.body.classList.contains('signed-in')) refreshStatus();
-}, 2500);
+if (!hostedMode) {
+  window.setInterval(() => {
+    if (document.body.classList.contains('signed-in')) refreshStatus();
+  }, 2500);
+}
