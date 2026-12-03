@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
@@ -38,7 +38,7 @@
     </form>
   </main>
   <div class="app-shell">
-    <aside class="sidebar">
+    <aside class="sidebar" id="app-sidebar" aria-label="Main navigation">
       <div class="brand"><span class="brand-mark">த</span><span>Tamizhi</span></div>
       <button class="new-chat" id="new-chat"><span>＋</span> New chat</button>
       <div class="side-label">WORKSPACE</div>
@@ -52,9 +52,11 @@
         <div class="avatar" id="profile-avatar">த</div><div><strong id="profile-name">Profile</strong><small id="profile-handle">Signed in</small></div><span class="dots">•••</span>
       </button>
     </aside>
+    <button class="nav-scrim" id="nav-scrim" type="button" aria-label="Close navigation"></button>
 
     <main class="main-panel">
       <header class="topbar">
+        <button class="mobile-nav-toggle" id="mobile-nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="app-sidebar">☰</button>
         <div class="mobile-brand"><span class="brand-mark">த</span> Tamizhi</div>
         <div class="model-picker"><span class="status-dot" id="model-dot"></span><span id="model-label">Tamizhi AI · checking</span></div>
         <div class="topbar-right"><button class="conversation-download hidden" id="download-conversation" type="button" aria-label="Download conversation as Markdown">Download .md</button><button class="account-action" id="account-action" type="button">Sign in</button><span class="local-tag">LOCAL MODEL</span></div>

@@ -653,8 +653,30 @@ async function deleteConversation(id) {
   }
 }
 
-document.querySelectorAll('.side-link').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
+const mobileNavToggle = $('#mobile-nav-toggle');
+const navScrim = $('#nav-scrim');
+const setMobileNav = (open) => {
+  document.body.classList.toggle('nav-open', open);
+  $('.main-panel').inert = open;
+  mobileNavToggle.setAttribute('aria-expanded', String(open));
+  mobileNavToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+  if (open) $('#app-sidebar').querySelector('.new-chat').focus();
+  else mobileNavToggle.focus();
+};
+mobileNavToggle.addEventListener('click', () => setMobileNav(mobileNavToggle.getAttribute('aria-expanded') !== 'true'));
+navScrim.addEventListener('click', () => setMobileNav(false));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && document.body.classList.contains('nav-open')) setMobileNav(false);
+});
+document.querySelectorAll('.side-link').forEach((button) => button.addEventListener('click', () => {
+  setView(button.dataset.view);
+  if (window.matchMedia('(max-width: 760px)').matches) setMobileNav(false);
+}));
+$('#history-list').addEventListener('click', () => {
+  if (document.body.classList.contains('nav-open')) setMobileNav(false);
+});
 $('#new-chat').addEventListener('click', () => {
+  if (document.body.classList.contains('nav-open')) setMobileNav(false);
   activeConversationId = null;
   attachedDocuments = [];
   renderAttachments();
@@ -683,7 +705,10 @@ $('#document-input').addEventListener('change', async (event) => {
   await uploadDocuments([...event.target.files]);
   event.target.value = '';
 });
-$('#profile-open').addEventListener('click', () => $('#profile-dialog').showModal());
+$('#profile-open').addEventListener('click', () => {
+  if (document.body.classList.contains('nav-open')) setMobileNav(false);
+  $('#profile-dialog').showModal();
+});
 $('#profile-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#guest-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#auth-close').addEventListener('click', () => document.body.classList.remove('auth-open'));

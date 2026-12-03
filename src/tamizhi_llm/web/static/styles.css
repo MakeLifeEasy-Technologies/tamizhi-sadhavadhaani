@@ -306,6 +306,129 @@ textarea::placeholder { color: #899188; }
 .profile-dialog { background: var(--paper); }
 .toast { background: #173d36; box-shadow: 0 8px 24px #102d2733; }
 
+/* Responsive layout and mobile navigation */
+html { min-width: 320px; min-height: 100%; }
+body { min-width: 320px; min-height: 100vh; min-height: 100dvh; overflow-x: clip; }
+.app-shell { min-height: 100vh; min-height: 100dvh; }
+.main-panel, .view, .conversation, .welcome, .train-content { min-width: 0; }
+.mobile-nav-toggle, .nav-scrim { display: none; }
+.auth-screen { min-height: 100vh; min-height: 100dvh; overflow-y: auto; }
+.auth-card, .profile-card { overflow-wrap: anywhere; }
+button, input, textarea { touch-action: manipulation; }
+
+@media (max-width: 760px) {
+  .mobile-nav-toggle {
+    display: inline-grid;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid #ddd6c8;
+    border-radius: 9px;
+    background: var(--paper);
+    color: #315a4e;
+    font-size: 17px;
+    cursor: pointer;
+  }
+  .sidebar {
+    display: flex;
+    position: fixed;
+    z-index: 30;
+    inset: 0 auto 0 0;
+    width: min(320px, 86vw);
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow: 18px 0 45px #102d2740;
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition: transform .22s ease, visibility .22s;
+  }
+  body.nav-open .sidebar { transform: translateX(0); visibility: visible; }
+  .nav-scrim {
+    position: fixed;
+    z-index: 29;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #10241f70;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .22s ease;
+  }
+  body.nav-open .nav-scrim { opacity: 1; pointer-events: auto; }
+  body.nav-open { overflow: hidden; }
+  .topbar { height: 56px; min-height: 56px; flex-basis: 56px; gap: 8px; padding: 0 12px; }
+  .mobile-brand { flex: 0 0 auto; }
+  .model-picker { flex: 1 1 auto; }
+  .topbar-right { flex: 0 0 auto; }
+  .view { min-height: calc(100vh - 56px); min-height: calc(100dvh - 56px); }
+  .conversation { width: min(768px, calc(100% - 32px)); padding-top: clamp(18px, 4vh, 34px); padding-bottom: 12px; }
+  .composer-wrap { position: sticky; bottom: 0; width: min(768px, calc(100% - 24px)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .welcome { padding-top: clamp(18px, 4vh, 34px); padding-bottom: clamp(24px, 6vh, 48px); }
+  .suggestions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .train-view { padding: clamp(24px, 5vh, 44px) clamp(16px, 5vw, 28px); }
+}
+
+@media (max-width: 480px) {
+  .topbar { gap: 6px; padding-inline: 9px; }
+  .mobile-nav-toggle { width: 34px; height: 34px; flex-basis: 34px; }
+  .mobile-brand { gap: 5px; font-size: 11px; }
+  .mobile-brand .brand-mark { width: 23px; height: 23px; }
+  .model-picker { justify-content: flex-start; gap: 7px; padding-inline: 1px; font-size: 10px; }
+  #model-label { max-width: clamp(55px, 20vw, 90px); }
+  .topbar-right { gap: 5px; }
+  .account-action { height: 30px; padding-inline: 7px; font-size: 9px; white-space: nowrap; }
+  .conversation-download { padding: 5px; font-size: 9px; }
+  .conversation, .composer-wrap { width: calc(100% - 24px); }
+  .welcome { background-position: top right; }
+  .welcome h1 { font-size: clamp(29px, 8vw, 36px); }
+  .welcome-copy { font-size: 13px; line-height: 1.7; }
+  .suggestions { grid-template-columns: 1fr; gap: 8px; margin-top: 20px; }
+  .suggestion { min-height: 0; padding: 12px 14px; }
+  .composer { padding: 9px 9px 7px; border-radius: 14px; }
+  textarea { min-height: 40px; font-size: 16px; }
+  .composer-hint { max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
+  .composer-tools { gap: 6px; }
+  .attach-button { padding-inline: 7px; }
+  .disclaimer { padding-inline: 8px; line-height: 1.45; }
+  .message { gap: 7px; margin-bottom: 17px; }
+  .message .bubble, .message.user .bubble { max-width: 94%; font-size: 14px; line-height: 1.7; }
+  .message.assistant .bubble { padding: 12px; }
+  .auth-screen { place-items: start center; padding: max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom)); }
+  .auth-card { width: min(410px, 100%); margin: auto 0; padding: clamp(22px, 7vw, 30px); }
+  .auth-card .brand { padding-bottom: 22px; }
+  .auth-card h1 { font-size: clamp(24px, 7vw, 28px); }
+  .profile-dialog { width: calc(100% - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; }
+  .profile-card { padding: 26px 20px 22px; }
+}
+
+@media (max-width: 360px) {
+  .mobile-brand { display: none; }
+  .model-picker { justify-content: center; }
+  .topbar-right .conversation-download { display: none; }
+  .composer-hint { display: none; }
+  .profile-actions { align-items: stretch; flex-direction: column; gap: 0; }
+  .profile-actions .auth-submit, .signout-button { width: 100%; }
+  .signout-button { margin-top: 10px; }
+}
+
+@media (max-height: 560px) and (max-width: 760px) {
+  .conversation { padding-top: 12px; }
+  .welcome { padding-top: 12px; padding-bottom: 20px; }
+  .welcome-symbol { width: 38px; height: 38px; margin-bottom: 12px; }
+  .suggestions { margin-top: 14px; }
+  .suggestion { min-height: 0; padding-block: 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
 @media (max-width: 700px) {
   .topbar { gap: 6px; padding: 0 10px; }
   .mobile-brand { gap: 5px; font-size: 12px; }
