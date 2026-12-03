@@ -18,6 +18,8 @@ The starter does not select or download a dataset. Confirm rights and provenance
 
 The hosted chat retrieves excerpts from `data/raw/books/` using Cloudflare Workers AI `@cf/baai/bge-m3` embeddings and Supabase Postgres with pgvector. The table is private to server credentials; the Worker uses a restricted similarity-search RPC.
 
+For request flow, schema, ingestion internals, deployment, and operations, see [RAG architecture and operations](rag-architecture.md). For training a small model from new data, see [Train with new data](training-with-new-data.md).
+
 ### Supabase project setup
 
 1. In your Supabase organization, select **Projects** in the sidebar. Choose an existing project, or select **New project** and create one under this organization. A Free plan is enough to start.
@@ -35,10 +37,9 @@ Create a `.env.rag` file in the repository root (it is git-ignored) containing:
 SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 SUPABASE_SECRET_KEY=sb_secret_YOUR_SECRET_KEY
 CLOUDFLARE_ACCOUNT_ID=181523080c69e2a36555594e6bf0bdbc
-CLOUDFLARE_API_TOKEN=YOUR_WORKERS_AI_TOKEN
 ```
 
-The Cloudflare account ID above is the account Wrangler authenticated to; use the displayed value if it differs. To create the API token, open **Workers AI → Use REST API → Create a Workers AI API Token**. For a custom token, grant Workers AI Read and Workers AI Edit. [Cloudflare token setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
+The Cloudflare account ID above is the account Wrangler authenticated to; use the displayed value if it differs. Ingestion reuses Wrangler's authenticated OAuth token for Workers AI, so no separate Cloudflare API token is needed.
 
 In a terminal at the repository root, run:
 

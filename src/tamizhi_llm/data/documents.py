@@ -33,7 +33,7 @@ def _clean(text: str) -> str:
 
 
 def _ocr_pdf(path: Path, extracted_pages: list[str]) -> list[str]:
-    """Recognize scanned PDF pages locally with macOS Vision when available."""
+    """Recognize scanned pages with macOS Vision or, if needed, Tamil-capable EasyOCR."""
     try:
         import pymupdf
         from ocrmac import ocrmac
@@ -50,17 +50,54 @@ def _ocr_pdf(path: Path, extracted_pages: list[str]) -> list[str]:
             f"This PDF appears to be scanned. {install_hint}"
         ) from exc
 
-    pages = extracted_pages.copy()
-    scanned_pages = 0
     with pymupdf.open(path) as document:
+        scanned = [index for index, text in enumerate(extracted_pages) if len(text.strip()) < 20]
+        if len(scanned) > 40:
+            raise RuntimeError(
+                "This PDF has more than 40 scanned pages. Split it into smaller files and retry."
+            )
+        if not scanned:
+            return extracted_pages
+
+        try:
+            from Vision import VNRecognizeTextRequest
+
+            request = VNRecognizeTextRequest.alloc().init()
+            languages, _ = request.supportedRecognitionLanguagesAndReturnError_(None)
+            if not {"ta-IN", "en-US"}.issubset(set(languages or [])):
+                raise ImportError("macOS Vision on this machine does not support Tamil OCR.")
+        except (ImportError, AttributeError):
+            try:
+                import easyocr
+                from easyocr import config as easyocr_config
+                import numpy as np
+            except ImportError as exc:
+                raise RuntimeError(
+                    "This PDF contains scanned Tamil text. Install OCR support with "
+                    "`python -m pip install -e '.[ocr]'`, then rerun ingestion."
+                ) from exc
+
+            # EasyOCR 1.7.2 omits 16 Tamil classes present in its shipped checkpoint.
+            tamil_model = easyocr_config.recognition_models["gen1"]["tamil_g1"]
+            tamil_model["characters"] += "வஷஸஹாிீுூெேைொோௌ்"
+            model_directory = Path(__file__).resolve().parents[3] / "data/interim/easyocr_models"
+            reader = easyocr.Reader(
+                ["ta", "en"],
+                gpu=False,
+                model_storage_directory=str(model_directory),
+            )
+            pages = extracted_pages.copy()
+            for page_number in scanned:
+                pixmap = document[page_number].get_pixmap(dpi=220, alpha=False)
+                image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+                recognized = reader.readtext(np.asarray(image), detail=0, paragraph=True)
+                pages[page_number] = "\n".join(recognized)
+            return pages
+
+        pages = extracted_pages.copy()
         for page_number, page in enumerate(document):
             if len(pages[page_number].strip()) >= 20:
                 continue
-            scanned_pages += 1
-            if scanned_pages > 40:
-                raise RuntimeError(
-                    "This PDF has more than 40 scanned pages. Split it into smaller files and retry."
-                )
             pixmap = page.get_pixmap(dpi=160, alpha=False)
             image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
             try:

@@ -13,6 +13,8 @@ create table if not exists public.knowledge_chunks (
 
 alter table public.knowledge_chunks enable row level security;
 revoke all on public.knowledge_chunks from anon, authenticated;
+grant select, insert, update, delete on public.knowledge_chunks to service_role;
+grant usage, select on sequence public.knowledge_chunks_id_seq to service_role;
 
 create index if not exists knowledge_chunks_embedding_hnsw
   on public.knowledge_chunks using hnsw (embedding extensions.vector_cosine_ops);
@@ -26,10 +28,11 @@ returns table (source_name text, content text, similarity real)
 language sql stable security definer
 set search_path = ''
 as $$
-  select k.source_name, k.content, (1 - (k.embedding <=> query_embedding))::real as similarity
+  select k.source_name, k.content,
+    (1 - (k.embedding OPERATOR(extensions.<=>) query_embedding))::real as similarity
   from public.knowledge_chunks k
-  where 1 - (k.embedding <=> query_embedding) >= match_threshold
-  order by k.embedding <=> query_embedding
+  where 1 - (k.embedding OPERATOR(extensions.<=>) query_embedding) >= match_threshold
+  order by k.embedding OPERATOR(extensions.<=>) query_embedding
   limit least(greatest(match_count, 1), 8);
 $$;
 
