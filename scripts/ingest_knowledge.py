@@ -63,6 +63,14 @@ def request_json(url: str, payload: object, headers: dict[str, str]) -> object:
     return json.loads(raw)
 
 
+def supabase_headers(key: str) -> dict[str, str]:
+    headers = {"apikey": key, "Prefer": "resolution=merge-duplicates,return=minimal"}
+    # Current sb_secret keys are API keys, not JWTs, and must not be sent as Bearer tokens.
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
 def embed(texts: list[str], account_id: str, token: str) -> list[list[float]]:
     result = request_json(
         f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/baai/bge-m3",
@@ -80,12 +88,12 @@ def embed(texts: list[str], account_id: str, token: str) -> list[list[float]]:
 
 def main() -> int:
     supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    service_key = os.environ.get("SUPABASE_SECRET_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     cloudflare_token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     missing = [name for name, value in (
         ("SUPABASE_URL", supabase_url),
-        ("SUPABASE_SERVICE_ROLE_KEY", service_key),
+        ("SUPABASE_SECRET_KEY", service_key),
         ("CLOUDFLARE_ACCOUNT_ID", account_id),
         ("CLOUDFLARE_API_TOKEN", cloudflare_token),
     ) if not value]
@@ -99,7 +107,7 @@ def main() -> int:
         print(f"No supported source files found under {source_root}", file=sys.stderr)
         return 2
 
-    headers = {"apikey": service_key, "Authorization": f"Bearer {service_key}", "Prefer": "resolution=merge-duplicates,return=minimal"}
+    headers = supabase_headers(service_key)
     total = 0
     for path in files:
         source_path = path.relative_to(source_root).as_posix()

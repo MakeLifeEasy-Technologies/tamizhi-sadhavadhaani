@@ -168,7 +168,8 @@ function documentContext(documents) {
 }
 
 async function retrieveKnowledge(env, query) {
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return [];
+  const supabaseKey = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!env.SUPABASE_URL || !supabaseKey) return [];
   const embeddingResult = await env.AI.run(EMBEDDING_MODEL, { text: [query] });
   const vectors = embeddingResult?.data || embeddingResult?.embeddings;
   const embedding = Array.isArray(vectors?.[0]) ? vectors[0] : null;
@@ -176,11 +177,7 @@ async function retrieveKnowledge(env, query) {
 
   const response = await fetch(`${env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/match_knowledge_chunks`, {
     method: "POST",
-    headers: {
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      "Content-Type": "application/json",
-    },
+    headers: supabaseRequestHeaders(supabaseKey),
     body: JSON.stringify({ query_embedding: embedding, match_count: 5, match_threshold: 0.35 }),
   });
   if (!response.ok) throw new Error(`Knowledge search failed with status ${response.status}.`);
@@ -189,6 +186,13 @@ async function retrieveKnowledge(env, query) {
     name: match.source_name,
     text: match.content,
   }));
+}
+
+function supabaseRequestHeaders(key) {
+  const headers = { apikey: key, "Content-Type": "application/json" };
+  // Current sb_secret keys are API keys, not JWTs, and must not be sent as Bearer tokens.
+  if (!key.startsWith("sb_secret_")) headers.Authorization = `Bearer ${key}`;
+  return headers;
 }
 
 function retrievedContext(chunks) {
@@ -472,7 +476,7 @@ export default {
         return jsonResponse({
           chat_model: "Qwen 3.8 27B (Cloudflare Workers AI)",
           chat_model_available: true,
-          rag_enabled: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY),
+          rag_enabled: Boolean(env.SUPABASE_URL && (env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY)),
           training_data_ready: false,
           training: {
             state: "disabled",
