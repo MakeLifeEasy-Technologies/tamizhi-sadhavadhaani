@@ -40,7 +40,7 @@ async function createToken({
 }
 
 function createDatabase() {
-  const state = { users: new Map(), sessions: new Map(), conversations: new Map(), messages: [] };
+  const state = { users: new Map(), sessions: new Map(), conversations: new Map(), messages: [], apiTokens: new Map() };
   const prepare = (sql) => ({
     bind(...values) {
       const statement = { sql: sql.replace(/\s+/g, " ").trim(), values };
@@ -73,6 +73,23 @@ function createDatabase() {
       const [id, user_id, created_at, expires_at] = values;
       state.sessions.set(id, { id, user_id, created_at, expires_at });
       return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("INSERT INTO api_tokens")) {
+      const [id, user_id, name, token_hash, token_prefix, created_at, expires_at] = values;
+      state.apiTokens.set(id, { id, user_id, name, token_hash, token_prefix, created_at, expires_at, last_used_at: null, revoked_at: null });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("UPDATE api_tokens SET last_used_at")) {
+      const [last_used_at, id] = values;
+      const token = state.apiTokens.get(id);
+      if (token) token.last_used_at = last_used_at;
+      return { meta: { changes: token ? 1 : 0 } };
+    }
+    if (sql.startsWith("UPDATE api_tokens SET revoked_at")) {
+      const [revoked_at, id, user_id] = values;
+      const token = state.apiTokens.get(id);
+      if (token?.user_id === user_id && !token.revoked_at) token.revoked_at = revoked_at;
+      return { meta: { changes: token?.user_id === user_id && token.revoked_at === revoked_at ? 1 : 0 } };
     }
     if (sql.startsWith("DELETE FROM auth_sessions WHERE id = ?")) {
       const deleted = state.sessions.delete(values[0]);
@@ -139,6 +156,14 @@ function createDatabase() {
     throw new Error(`Unsupported test SQL: ${sql}`);
   };
   const first = async ({ sql, values }) => {
+    if (sql.includes("COUNT(*) AS count FROM api_tokens")) {
+      return { count: [...state.apiTokens.values()].filter((token) => token.user_id === values[0] && !token.revoked_at && token.expires_at > values[1]).length };
+    }
+    if (sql.includes("FROM api_tokens t JOIN users")) {
+      const token = [...state.apiTokens.values()].find((item) => item.token_hash === values[0] && !item.revoked_at && item.expires_at > values[1]);
+      const user = token ? state.users.get(token.user_id) : null;
+      return token && user ? { ...user, token_id: token.id } : null;
+    }
     if (sql.includes("FROM auth_sessions")) {
       const session = state.sessions.get(values[0]);
       if (!session || session.expires_at <= values[1]) return null;
@@ -156,6 +181,9 @@ function createDatabase() {
     throw new Error(`Unsupported test SQL: ${sql}`);
   };
   const all = async ({ sql, values }) => {
+    if (sql.includes("FROM api_tokens WHERE user_id = ?")) {
+      return { results: [...state.apiTokens.values()].filter((token) => token.user_id === values[0]).slice(-20).reverse() };
+    }
     if (sql.includes("FROM conversations")) {
       return {
         results: [...state.conversations.values()]
@@ -322,7 +350,7 @@ test("serves the hosted model status to guests", async () => {
   assert.equal(status.chat_model_available, true);
 });
 
-test("serves guest chat without storing it in D1", async () => {
+test("requires an account session before chat", async () => {
   const { env, calls, DB } = createEnvironment();
   const response = await worker.fetch(
     new Request("https://ai.example/api/chat/stream", {
@@ -336,13 +364,8 @@ test("serves guest chat without storing it in D1", async () => {
     }),
     env,
   );
-  const events = await response.text();
-
-  assert.equal(response.status, 200);
-  assert.match(events, /event: conversation\ndata: {"conversation_id":"guest-chat-1"}/);
-  assert.match(events, /event: token\ndata: {"text":"Vanakkam!"}/);
-  assert.equal(calls[0].options.stream, true);
-  assert.match(calls[0].options.messages.at(-2).content, /Hello/);
+  assert.equal(response.status, 401);
+  assert.deepEqual(calls, []);
   assert.equal(DB.state.users.size, 0);
   assert.equal(DB.state.conversations.size, 0);
   assert.equal(DB.state.messages.length, 0);
@@ -371,10 +394,16 @@ test("forwards model tokens before Workers AI finishes generating", async () => 
     },
   });
   const { env, calls } = createEnvironment(modelStream);
+  const signup = await worker.fetch(new Request("https://ai.example/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "stream@example.com", password: "secret-password", display_name: "Stream User" }),
+  }), env);
+  const cookie = signup.headers.get("set-cookie").split(";")[0];
   const response = await worker.fetch(
     new Request("https://ai.example/api/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ message: "Say hello" }),
     }),
     env,
@@ -463,13 +492,66 @@ test("persists chat history per user without storing document text", async () =>
 
 test("rejects blank chat messages before calling Workers AI", async () => {
   const { env, calls } = createEnvironment();
-  const request = new Request("https://ai.example/api/chat/stream", {
+  const signup = await worker.fetch(new Request("https://ai.example/api/auth/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "blank@example.com", password: "secret-password", display_name: "Blank User" }),
+  }), env);
+  const cookie = signup.headers.get("set-cookie").split(";")[0];
+  const request = new Request("https://ai.example/api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
     body: JSON.stringify({ message: "   " }),
   });
   const response = await worker.fetch(request, env);
 
   assert.equal(response.status, 400);
   assert.deepEqual(calls, []);
+});
+
+test("creates an expiring API token and serves an authenticated completion", async () => {
+  const { env, calls, DB } = createEnvironment("A Tamil reply");
+  const signup = await worker.fetch(new Request("https://ai.example/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "api@example.com", password: "secret-password", display_name: "API User" }),
+  }), env);
+  const cookie = signup.headers.get("set-cookie").split(";")[0];
+  const create = await worker.fetch(new Request("https://ai.example/api/tokens", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ name: "Agent test", duration_hours: 24 }),
+  }), env);
+  const created = await create.json();
+
+  assert.equal(create.status, 201);
+  assert.match(created.token, /^tmz_[a-f0-9]{64}$/);
+  assert.ok(Date.parse(created.expires_at) > Date.now());
+  assert.equal([...DB.state.apiTokens.values()][0].token_hash.length, 64);
+  assert.equal([...DB.state.apiTokens.values()][0].token_hash.includes(created.token), false);
+
+  const response = await worker.fetch(new Request("https://ai.example/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${created.token}` },
+    body: JSON.stringify({ model: "tamizhi-ai", messages: [{ role: "user", content: "வணக்கம்" }] }),
+  }), env);
+  const completion = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(completion.object, "chat.completion");
+  assert.equal(completion.choices[0].message.content, "A Tamil reply");
+  assert.equal(calls[0].options.stream, true);
+  assert.ok([...DB.state.apiTokens.values()][0].last_used_at);
+  assert.equal(DB.state.conversations.size, 0);
+
+  const revoke = await worker.fetch(new Request(`https://ai.example/api/tokens/${created.id}`, {
+    method: "DELETE", headers: { Cookie: cookie },
+  }), env);
+  assert.equal(revoke.status, 200);
+  const rejected = await worker.fetch(new Request("https://ai.example/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${created.token}` },
+    body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] }),
+  }), env);
+  assert.equal(rejected.status, 401);
 });
