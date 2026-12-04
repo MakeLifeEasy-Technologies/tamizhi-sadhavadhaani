@@ -291,6 +291,23 @@ test("maps static asset URLs to the Worker asset directory", async () => {
   assert.equal(assetRequests[0].search, "?v=9");
 });
 
+test("serves the public API reference and OpenAPI schema", async () => {
+  const { env } = createEnvironment();
+  const docs = await worker.fetch(new Request("https://ai.example/docs"), env);
+  const html = await docs.text();
+  const schemaResponse = await worker.fetch(new Request("https://ai.example/openapi.json"), env);
+  const schema = await schemaResponse.json();
+
+  assert.equal(docs.status, 200);
+  assert.match(html, /API base URL/);
+  assert.match(html, /\/v1\/chat\/completions/);
+  assert.match(html, /\/api\/tokens/);
+  assert.equal(schemaResponse.status, 200);
+  assert.equal(schema.servers[0].url, "https://ai.example");
+  assert.ok(schema.paths["/v1/chat/completions"].post);
+  assert.ok(schema.paths["/api/tokens"].get);
+});
+
 test("rejects API requests without a session cookie", async () => {
   const { env, calls } = createEnvironment();
   const response = await worker.fetch(
