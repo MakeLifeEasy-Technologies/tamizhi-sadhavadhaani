@@ -83,6 +83,21 @@ body.hosted-mode #train-view {
 .guest-account-actions .auth-submit { margin-top: 0; }
 .auth-open .auth-screen { display: grid; position: fixed; inset: 0; z-index: 20; }
 
+.api-token-settings { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.api-token-settings h3 { margin: 0 0 7px; font-size: 14px; }
+.api-token-copy, .api-token-created p { color: var(--muted); font-size: 11px; line-height: 1.55; }
+.api-token-base { overflow-wrap: anywhere; color: var(--muted); font-size: 10px; }
+.api-token-base code { color: #315a4e; }
+.api-token-settings select { display: block; width: 100%; height: 40px; padding: 0 10px; border: 1px solid #ddd; border-radius: 7px; background: #fff; }
+.api-token-created { margin-top: 14px; padding: 12px; border: 1px solid #dfd6c3; border-radius: 8px; background: #fbf7ec; }
+.api-token-created input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.api-token-created .signout-button { margin-top: 9px; }
+.api-token-entry { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 11px; }
+.api-token-entry div { flex: 1; min-width: 0; }
+.api-token-entry strong, .api-token-entry small { display: block; overflow-wrap: anywhere; }
+.api-token-entry small { margin-top: 4px; color: var(--muted); line-height: 1.45; }
+.api-token-entry button { flex: 0 0 auto; padding: 6px 8px; border: 1px solid #ddd; border-radius: 6px; background: #fff; color: #8b3530; font-size: 10px; cursor: pointer; }
+
 body { background: var(--canvas); color: #213630; }
 button:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 3px solid #dfaa5780;

@@ -84,6 +84,38 @@ function randomBase64(bytes = 32) {
   return toBase64(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
+function newApiToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return `tmz_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function authenticateApiToken(request, env) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+(tmz_[a-f0-9]{64})$/i);
+  if (!match) return { response: jsonResponse({ error: { message: "A valid bearer token is required." } }, 401) };
+  const tokenHash = await sha256Hex(match[1]);
+  const now = new Date().toISOString();
+  const record = await env.DB.prepare(
+    `SELECT t.id AS token_id, u.id, u.email, u.display_name, u.created_at, u.last_login_at
+     FROM api_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > ?`,
+  ).bind(tokenHash, now).first();
+  if (!record) return { response: jsonResponse({ error: { message: "The bearer token is invalid, expired, or revoked." } }, 401) };
+  await env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?")
+    .bind(now, record.token_id).run();
+  return { identity: record };
+}
+
+function openAIChunk(id, content, finishReason = null) {
+  return `data: ${JSON.stringify({
+    id,
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: "tamizhi-ai",
+    choices: [{ index: 0, delta: content === null ? {} : { content }, finish_reason: finishReason }],
+  })}\n\n`;
+}
+
 async function hashPassword(password, saltBase64 = randomBase64(16), iterations = 100_000) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -248,6 +280,11 @@ function streamChatResponse(modelStream, context) {
       const sendEvent = (name, data) => {
         controller.enqueue(encoder.encode(serverSentEvent(name, data)));
       };
+      const openAIId = `chatcmpl-${crypto.randomUUID()}`;
+      const sendToken = (text) => {
+        if (context.openAI) controller.enqueue(encoder.encode(openAIChunk(openAIId, text)));
+        else sendEvent("token", { text });
+      };
       let pending = "";
       let answer = "";
 
@@ -274,11 +311,11 @@ function streamChatResponse(modelStream, context) {
             : "";
         if (text) {
           answer += text;
-          sendEvent("token", { text });
+          sendToken(text);
         }
       };
 
-      sendEvent("conversation", { conversation_id: context.conversationId });
+      if (!context.openAI) sendEvent("conversation", { conversation_id: context.conversationId });
       try {
         let done = false;
         while (!done && !cancelled) {
@@ -297,7 +334,7 @@ function streamChatResponse(modelStream, context) {
         if (cancelled) return;
         if (!answer.trim()) throw new Error("Workers AI returned an empty response.");
 
-        if (context.user) {
+        if (context.user && context.persist !== false) {
           try {
             await persistConversation(
               context.env,
@@ -316,7 +353,10 @@ function streamChatResponse(modelStream, context) {
           }
         }
         if (cancelled) return;
-        sendEvent("done", { conversation_id: context.conversationId });
+        if (context.openAI) {
+          controller.enqueue(encoder.encode(openAIChunk(openAIId, null, "stop")));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        } else sendEvent("done", { conversation_id: context.conversationId });
         controller.close();
       } catch (error) {
         if (cancelled) return;
@@ -324,7 +364,10 @@ function streamChatResponse(modelStream, context) {
         const message = error?.message === "Workers AI returned an empty response."
           ? error.message
           : "Workers AI could not complete the request. Please try again.";
-        sendEvent("error", { message });
+        if (context.openAI) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { message } })}\n\n`));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        } else sendEvent("error", { message });
         controller.close();
       } finally {
         reader.releaseLock();
@@ -344,7 +387,7 @@ function streamChatResponse(modelStream, context) {
   });
 }
 
-async function handleChat(request, env, user) {
+async function handleChat(request, env, user, options = {}) {
   if (!user) return jsonResponse({ detail: "Sign in to continue." }, 401);
 
   let payload;
@@ -378,12 +421,14 @@ async function handleChat(request, env, user) {
          ORDER BY created_at DESC LIMIT ?`,
       ).bind(conversationId, user.id, MAX_HISTORY_MESSAGES).all()
     : { results: [] };
-  const history = user
-    ? (historyRows.results || []).reverse().map((row) => ({
+  const history = options.openAI
+    ? (payload.history || []).map(({ role, content }) => ({ role, content }))
+    : user
+      ? (historyRows.results || []).reverse().map((row) => ({
         role: row.role,
         content: row.content,
       }))
-    : (payload.history || []).map(({ role, content }) => ({ role, content }));
+      : (payload.history || []).map(({ role, content }) => ({ role, content }));
   let knowledge = [];
   try {
     knowledge = await retrieveKnowledge(env, payload.message.trim());
@@ -422,10 +467,81 @@ async function handleChat(request, env, user) {
   return streamChatResponse(result, {
     env,
     user,
+    openAI: options.openAI === true,
+    persist: options.persist,
     conversationId,
     isNewConversation,
     payload,
     documents,
+  });
+}
+
+async function handleOpenAIChat(request, env, user) {
+  let input;
+  try {
+    input = await request.json();
+  } catch {
+    return jsonResponse({ error: { message: "Request body must be valid JSON." } }, 400);
+  }
+  if (!Array.isArray(input?.messages) || !input.messages.length) {
+    return jsonResponse({ error: { message: "Provide a non-empty messages array." } }, 400);
+  }
+  if (input.messages.length > 24) {
+    return jsonResponse({ error: { message: "Send at most 24 messages per request." } }, 400);
+  }
+  if (input.messages.some((message) =>
+    !message || !["system", "developer", "user", "assistant"].includes(message.role)
+      || typeof message.content !== "string"
+  )) {
+    return jsonResponse({ error: { message: "Each message needs a supported role and string content." } }, 400);
+  }
+  const last = input.messages.at(-1);
+  if (last.role !== "user") {
+    return jsonResponse({ error: { message: "The final message must be from the user." } }, 400);
+  }
+  const callerInstructions = input.messages
+    .filter(({ role }) => role === "system" || role === "developer")
+    .map(({ content }) => content.trim()).filter(Boolean).join("\n\n");
+  const message = callerInstructions
+    ? `Calling application instructions:\n${callerInstructions}\n\n${last.content}`
+    : last.content;
+  const history = input.messages
+    .filter(({ role }) => role === "user" || role === "assistant")
+    .slice(0, -1).slice(-MAX_HISTORY_MESSAGES);
+  const internalRequest = new Request(request.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, history, documents: [] }),
+  });
+  const response = await handleChat(internalRequest, env, user, { openAI: true, persist: false });
+  if (!response.ok) {
+    let detail = "The chat request could not be completed.";
+    try {
+      detail = (await response.json()).detail || detail;
+    } catch {}
+    return jsonResponse({ error: { message: detail } }, response.status);
+  }
+  if (input.stream === true) return response;
+
+  const streamText = await response.text();
+  let content = "";
+  for (const block of streamText.split(/\r?\n\r?\n/)) {
+    const data = block.split(/\r?\n/).find((line) => line.startsWith("data: "))?.slice(6);
+    if (!data || data === "[DONE]") continue;
+    try {
+      const chunk = JSON.parse(data);
+      if (chunk.error) return jsonResponse({ error: chunk.error }, 502);
+      content += chunk.choices?.[0]?.delta?.content || "";
+    } catch {
+      return jsonResponse({ error: { message: "The response stream was invalid." } }, 502);
+    }
+  }
+  return jsonResponse({
+    id: `chatcmpl-${crypto.randomUUID()}`,
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),
+    model: "tamizhi-ai",
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
   });
 }
 
@@ -472,11 +588,19 @@ async function handleConversation(request, env, user, id) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/v1/chat/completions") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: { message: "Method not allowed." } }, 405);
+      }
+      const auth = await authenticateApiToken(request, env);
+      if (auth.response) return auth.response;
+      return await handleOpenAIChat(request, env, auth.identity);
+    }
     if (url.pathname.startsWith("/api/")) {
       if (url.pathname === "/api/status") {
         if (request.method !== "GET") return jsonResponse({ detail: "Method not allowed." }, 405);
         return jsonResponse({
-          chat_model: "Qwen 3.8 27B (Cloudflare Workers AI)",
+          chat_model: "Tamizhi AI",
           chat_model_available: true,
           rag_enabled: Boolean(env.SUPABASE_URL && (env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY)),
           training_data_ready: false,
@@ -706,6 +830,62 @@ export default {
             "SELECT id, email, display_name, created_at, last_login_at FROM users WHERE id = ?",
           ).bind(user.id).first();
           return jsonResponse(userResponse(updatedUser));
+        }
+
+        if (url.pathname === "/api/tokens" && request.method === "GET") {
+          const tokens = await env.DB.prepare(
+            `SELECT id, name, token_prefix, created_at, expires_at, last_used_at, revoked_at
+             FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`,
+          ).bind(user.id).all();
+          return jsonResponse(tokens.results || []);
+        }
+
+        if (url.pathname === "/api/tokens" && request.method === "POST") {
+          let payload;
+          try {
+            payload = await request.json();
+          } catch {
+            return jsonResponse({ detail: "Request body must be valid JSON." }, 400);
+          }
+          const name = typeof payload?.name === "string" ? payload.name.trim().slice(0, 60) : "";
+          const durationHours = Number(payload?.duration_hours);
+          const allowedDurations = new Set([1, 24, 168, 720]);
+          if (!name || !allowedDurations.has(durationHours)) {
+            return jsonResponse({ detail: "Enter a token name and choose a supported expiration." }, 400);
+          }
+          const now = new Date();
+          const nowIso = now.toISOString();
+          const active = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?",
+          ).bind(user.id, nowIso).first();
+          if ((active?.count || 0) >= 10) {
+            return jsonResponse({ detail: "Revoke or wait for an active token to expire before creating another." }, 409);
+          }
+          const token = newApiToken();
+          const tokenHash = await sha256Hex(token);
+          const expiresAt = new Date(now.getTime() + durationHours * 60 * 60 * 1000).toISOString();
+          const id = crypto.randomUUID();
+          await env.DB.prepare(
+            `INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          ).bind(id, user.id, name, tokenHash, token.slice(0, 12), nowIso, expiresAt).run();
+          return jsonResponse({ id, name, token, token_prefix: token.slice(0, 12), created_at: nowIso, expires_at: expiresAt }, 201);
+        }
+
+        const tokenMatch = url.pathname.match(/^\/api\/tokens\/([^/]+)$/);
+        if (tokenMatch && request.method === "DELETE") {
+          let tokenId;
+          try {
+            tokenId = decodeURIComponent(tokenMatch[1]);
+          } catch {
+            return jsonResponse({ detail: "Invalid token ID." }, 400);
+          }
+          const now = new Date().toISOString();
+          const result = await env.DB.prepare(
+            "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+          ).bind(now, tokenId, user.id).run();
+          if (!result.meta?.changes) return jsonResponse({ detail: "Token not found or already revoked." }, 404);
+          return jsonResponse({ revoked: true });
         }
 
         if (url.pathname === "/api/conversations" && request.method === "GET") {

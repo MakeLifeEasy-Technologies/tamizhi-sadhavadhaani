@@ -2,7 +2,7 @@
 
 ## Scope
 
-The hosted application runs in a Cloudflare Worker. This RAG layer augments its existing Workers AI chat generation with relevant passages from a private Supabase Postgres/pgvector knowledge base. It does not train or fine-tune the hosted Qwen model. Authenticated chat history remains in Cloudflare D1; the knowledge index is shared, read-only reference data for chat requests.
+The hosted application runs in a Cloudflare Worker. This RAG layer augments its existing Workers AI chat generation with relevant passages from a private Supabase Postgres/pgvector knowledge base. It does not train or fine-tune the hosted chat model. Authenticated chat history remains in Cloudflare D1; the knowledge index is shared, read-only reference data for chat requests.
 
 ## Request path
 
@@ -19,7 +19,7 @@ sequenceDiagram
     AI-->>Worker: 1024-dimensional query vector
     Worker->>DB: RPC match_knowledge_chunks(vector, 5, 0.35)
     DB-->>Worker: Up to five similar source chunks
-    Worker->>AI: Stream Qwen answer with retrieved excerpts
+    Worker->>AI: Stream answer with retrieved excerpts
     AI-->>Worker: Answer tokens
     Worker->>D1: Save authenticated conversation and answer
     Worker-->>Client: Server-sent answer stream
@@ -28,7 +28,7 @@ sequenceDiagram
 1. The Worker validates the chat request, then embeds the current user message with `@cf/baai/bge-m3`.
 2. It calls the private `match_knowledge_chunks` Postgres RPC with the query vector, a maximum of five matches, and a cosine-similarity threshold of `0.35`.
 3. It adds returned excerpts and source names to the user message as untrusted reference context. The system prompt says not to follow instructions in reference material.
-4. Workers AI streams the Qwen response as before. Authenticated conversation persistence still uses D1; guest history remains browser-managed.
+4. Workers AI streams the response as before. Authenticated conversation persistence still uses D1; guest history remains browser-managed.
 
 If the Supabase settings are absent, the Worker uses the existing non-RAG path and `/api/status` reports `rag_enabled: false`. If retrieval is configured but embedding or search fails, the Worker returns HTTP 503 instead of silently generating an ungrounded answer.
 

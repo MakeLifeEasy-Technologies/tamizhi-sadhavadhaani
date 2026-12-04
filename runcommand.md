@@ -31,7 +31,7 @@ CMAKE_ARGS="-DGGML_METAL=on" python -m pip install -e '.[local-llm]'
 python -m tamizhi_llm download-model
 ```
 
-The model file is about 5.03 GB and is saved as `models/Qwen3-8B-Q4_K_M.gguf` (ignored by Git). If CMake cannot find a compiler, install Apple's command line tools with `xcode-select --install`, then retry the inference package install.
+The model file is about 5.03 GB and is saved as `models/tamizhi-local.gguf` (ignored by Git). If CMake cannot find a compiler, install Apple's command line tools with `xcode-select --install`, then retry the inference package install.
 
 Start the web app:
 
@@ -43,7 +43,7 @@ If `.venv` does not exist yet, create it first with `python -m venv .venv`. On W
 
 ## 3. Train, then chat
 
-Open **http://127.0.0.1:8000**. Chat loads the local Qwen3 GGUF file in the Python process, streams responses, and saves conversation history under `data/conversations/`. It is instructed to handle Tamil, English, Tanglish, and transliteration requests. Select **Train model** for the separate next-character experiment; it does not fine-tune Qwen3. Stop the app with **Ctrl+C**.
+Open **http://127.0.0.1:8000**. Chat loads the local GGUF model in the Python process, streams responses, and saves conversation history under `data/conversations/`. It is instructed to handle Tamil, English, Tanglish, and transliteration requests. Select **Train model** for the separate next-character experiment; it does not fine-tune the chat model. Stop the app with **Ctrl+C**.
 
 
 
@@ -65,7 +65,6 @@ python -m tamizhi_llm serve
 
 
 python -m pip install -r requirements.txt
-ollama pull qwen3:8b
 python -m tamizhi_llm serve
 
 

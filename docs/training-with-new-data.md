@@ -1,6 +1,6 @@
 # Train with new data
 
-This guide uses new text to train the repository's small experimental Tamil decoder from scratch. It is separate from hosted chat RAG: RAG indexes documents for retrieval, while training changes model weights. The hosted app's Qwen model is not fine-tuned by this workflow.
+This guide uses new text to train the repository's small experimental Tamil decoder from scratch. It is separate from hosted chat RAG: RAG indexes documents for retrieval, while training changes model weights. This workflow does not fine-tune the hosted chat model.
 
 ## 1. Prepare your files
 
@@ -59,7 +59,7 @@ python -m tamizhi_llm --config configs/small.json train \
 
 The configuration controls model size, context length, learning rate, batch size, training steps, and device. The trainer prints training loss every 100 steps and validation loss when a validation file exists. It saves the latest checkpoint to `checkpoints/latest.pt`.
 
-For an initial experiment, keep the model small and use a short run. Inspect the losses and sample outputs before increasing the context length, model size, or number of steps. Training from scratch on a small corpus is mainly a learning experiment; it will not produce a general-purpose model comparable to the hosted Qwen model.
+For an initial experiment, keep the model small and use a short run. Inspect the losses and sample outputs before increasing the context length, model size, or number of steps. Training from scratch on a small corpus is mainly a learning experiment; it will not produce a general-purpose model comparable to the hosted chat model.
 
 ## 6. Add more data later
 

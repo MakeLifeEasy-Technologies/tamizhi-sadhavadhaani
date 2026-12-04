@@ -11,7 +11,7 @@ from typing import Any, Iterator
 class LocalGGUFChatClient:
     def __init__(self) -> None:
         self.model_path = Path(
-            os.environ.get("TAMIZHI_MODEL_PATH", "models/Qwen3-8B-Q4_K_M.gguf")
+            os.environ.get("TAMIZHI_MODEL_PATH", "models/tamizhi-local.gguf")
         )
         self.context_length = int(os.environ.get("TAMIZHI_CONTEXT_LENGTH", "8192"))
         self.gpu_layers = int(os.environ.get("TAMIZHI_GPU_LAYERS", "-1"))
@@ -75,7 +75,7 @@ class LocalGGUFChatClient:
                 if content:
                     response.append(content)
 
-            # Some Qwen builds include reasoning markers in their visible content.
+            # Some model builds include reasoning markers in their visible content.
             # Remove complete reasoning blocks and any stray markers before they reach
             # the browser or the conversation history.
             answer = re.sub(

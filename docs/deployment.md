@@ -1,6 +1,6 @@
 # Public deployment boundary
 
-The UI brands the assistant as **Tamizhi AI**. It runs the general Qwen3 8B Q4_K_M instruction model locally in the Python process; it is not Qwen3-Coder. The weights are about 5.03 GB. Qwen reports support for 119 languages and dialects, but Tamil/Tanglish quality still needs evaluation on your target prompts. No model can reliably answer every possible question. [Qwen3 GGUF weights](https://huggingface.co/Qwen/Qwen3-8B-GGUF) · [Qwen3 multilingual documentation](https://github.com/QwenLM/Qwen3/blob/main/docs/source/getting_started/concepts.md#qwen3)
+The UI brands the assistant as **Tamizhi AI**. The local chat uses an 8B instruction model in GGUF format, with weights about 5.03 GB. Tamil and Tanglish quality should be evaluated on your target prompts. No model can reliably answer every possible question.
 
 Install the local inference dependencies and download the model file into `models/`:
 
@@ -43,7 +43,9 @@ This proxy setup uses the identity provider for account management and adds a tr
 
 ## Cloudflare Workers AI on the free plan
 
-This deployment serves the existing UI as static Worker assets and calls Cloudflare Workers AI for inference. It avoids Containers, Docker, R2, and the Workers Paid plan. Workers AI includes 10,000 Neurons per day on the free plan; requests can fail until the daily reset after that allowance is exhausted. The hosted model is Cloudflare's Qwen 3.8 27B, not the local Qwen3 8B GGUF model.
+For agent integrations, create a time-limited bearer token in the account profile and use the OpenAI-compatible API described in [API access for other agents](api-access.md). Apply the latest D1 migrations before deploying so the API token table exists.
+
+This deployment serves the existing UI as static Worker assets and calls Cloudflare Workers AI for inference. It avoids Containers, Docker, R2, and the Workers Paid plan. Workers AI includes 10,000 Neurons per day on the free plan; requests can fail until the daily reset after that allowance is exhausted. The hosted version uses a separate chat model from the local GGUF model.
 
 Every visitor must create an account or sign in before accessing chat. The home page displays the D1 email/password sign-in and sign-up screen, and the Worker requires a valid D1 session cookie on chat, profile, and conversation APIs. Guest chat is disabled at both the UI and API layers. D1 stores users, sessions, password reset tokens, and user-scoped conversations. Password recovery mail uses Resend; set `RESEND_API_KEY` as a Worker secret and configure `RESEND_FROM` for a verified sender.
 

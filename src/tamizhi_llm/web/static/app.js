@@ -26,6 +26,7 @@ if (hostedMode) {
   $('#auth-username').removeAttribute('maxlength');
 } else {
   $('#account-action').classList.add('hidden');
+  $('#api-token-settings').classList.add('hidden');
 }
 
 function readHostedConversations() {
@@ -284,6 +285,91 @@ function notify(message) {
   toast.classList.add('show');
   window.setTimeout(() => toast.classList.remove('show'), 3500);
 }
+
+async function loadApiTokens() {
+  $('#api-base-url').textContent = `${window.location.origin}/v1`;
+  const list = $('#api-token-list');
+  list.textContent = 'Loading tokens…';
+  try {
+    const response = await apiFetch('/api/tokens');
+    const tokens = await response.json();
+    if (!response.ok) throw new Error(tokens.detail || 'Could not load API tokens');
+    list.replaceChildren();
+    if (!tokens.length) {
+      list.textContent = 'No API tokens yet.';
+      return;
+    }
+    for (const token of tokens) {
+      const entry = document.createElement('div');
+      entry.className = 'api-token-entry';
+      const details = document.createElement('div');
+      const name = document.createElement('strong');
+      name.textContent = token.name;
+      const status = token.revoked_at
+        ? 'Revoked'
+        : Date.parse(token.expires_at) <= Date.now() ? 'Expired' : `Expires ${new Date(token.expires_at).toLocaleString()}`;
+      const meta = document.createElement('small');
+      meta.textContent = `${token.token_prefix}… · ${status}${token.last_used_at ? ` · Last used ${new Date(token.last_used_at).toLocaleString()}` : ''}`;
+      details.append(name, meta);
+      entry.append(details);
+      if (!token.revoked_at && Date.parse(token.expires_at) > Date.now()) {
+        const revoke = document.createElement('button');
+        revoke.type = 'button';
+        revoke.textContent = 'Revoke';
+        revoke.addEventListener('click', () => revokeApiToken(token.id));
+        entry.append(revoke);
+      }
+      list.append(entry);
+    }
+  } catch (error) {
+    list.textContent = error.message;
+  }
+}
+
+async function createApiToken() {
+  const button = $('#api-token-create');
+  button.disabled = true;
+  try {
+    const response = await apiFetch('/api/tokens', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: $('#api-token-name').value, duration_hours: Number($('#api-token-duration').value) }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Could not create API token');
+    $('#api-token-value').value = data.token;
+    $('#api-token-created').classList.remove('hidden');
+    $('#api-token-name').value = '';
+    await loadApiTokens();
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function revokeApiToken(id) {
+  if (!window.confirm('Revoke this API token? Agents using it will stop working.')) return;
+  try {
+    const response = await apiFetch(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Could not revoke API token');
+    await loadApiTokens();
+    notify('API token revoked');
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+$('#api-token-create').addEventListener('click', createApiToken);
+$('#api-token-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#api-token-value').value);
+    notify('Token copied');
+  } catch {
+    $('#api-token-value').select();
+    notify('Select and copy the token');
+  }
+});
 
 function setView(view) {
   const training = view === 'train';
@@ -708,6 +794,7 @@ $('#document-input').addEventListener('change', async (event) => {
 $('#profile-open').addEventListener('click', () => {
   if (document.body.classList.contains('nav-open')) setMobileNav(false);
   $('#profile-dialog').showModal();
+  if (hostedMode && authMode === 'd1') loadApiTokens();
 });
 $('#profile-close').addEventListener('click', () => $('#profile-dialog').close());
 $('#guest-close').addEventListener('click', () => $('#profile-dialog').close());

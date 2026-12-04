@@ -36,7 +36,7 @@ def main() -> None:
     train_parser.add_argument("--steps", type=int, help="Override max_steps for a short run")
     commands.add_parser("serve", help="Open the local chat and training web interface")
     download_parser = commands.add_parser(
-        "download-model", help="Download the default Qwen3 GGUF weights into the project"
+        "download-model", help="Download the default local chat model into the project"
     )
     download_parser.add_argument("--directory", default="models", help="Folder for the model file")
     args = parser.parse_args()
@@ -81,12 +81,15 @@ def main() -> None:
             from huggingface_hub import hf_hub_download
         except ImportError:
             parser.error("Install model download support with: python -m pip install -e '.[local-llm]'")
-        model_path = hf_hub_download(
+        downloaded_path = Path(hf_hub_download(
             repo_id="Qwen/Qwen3-8B-GGUF",
             filename="Qwen3-8B-Q4_K_M.gguf",
             local_dir=args.directory,
-        )
-        print(f"Downloaded Qwen3 8B weights to {model_path}")
+        ))
+        model_path = downloaded_path.with_name("tamizhi-local.gguf")
+        if downloaded_path != model_path:
+            downloaded_path.replace(model_path)
+        print(f"Downloaded local chat model to {model_path}")
     elif args.command == "serve":
         from tamizhi_llm.web.server import run
 

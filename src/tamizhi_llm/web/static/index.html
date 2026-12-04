@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=9">
+  <link rel="stylesheet" href="/static/styles.css?v=10">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
@@ -118,11 +118,27 @@
         <label class="field-label" for="profile-display-name">Display name</label>
         <input id="profile-display-name" maxlength="80" required>
         <div class="profile-actions"><button class="auth-submit" type="submit" id="profile-save">Save profile</button><button class="signout-button" type="button" id="sign-out">Sign out</button></div>
+        <section class="api-token-settings" id="api-token-settings">
+          <h3>API access</h3>
+          <p class="api-token-copy">Create an expiring token to connect another agent. Keep it private; it is shown only once.</p>
+          <p class="api-token-base">Base URL: <code id="api-base-url"></code></p>
+          <label class="field-label" for="api-token-name">Token name</label>
+          <input id="api-token-name" maxlength="60" placeholder="My agent" autocomplete="off">
+          <label class="field-label" for="api-token-duration">Expires after</label>
+          <select id="api-token-duration"><option value="24">24 hours</option><option value="168">7 days</option><option value="720">30 days</option><option value="1">1 hour</option></select>
+          <button class="auth-submit" id="api-token-create" type="button">Create API token</button>
+          <div class="api-token-created hidden" id="api-token-created" role="status">
+            <p>Copy this token now. You cannot view it again.</p>
+            <input id="api-token-value" readonly aria-label="New API token">
+            <button class="signout-button" id="api-token-copy" type="button">Copy token</button>
+          </div>
+          <div class="api-token-list" id="api-token-list" aria-live="polite"></div>
+        </section>
       </div>
       <button class="auth-submit hidden" type="button" id="guest-close">Close</button>
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>
