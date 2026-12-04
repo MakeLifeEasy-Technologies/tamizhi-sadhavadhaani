@@ -22,6 +22,8 @@ button { color: inherit; }
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar {
   width: 264px; flex: 0 0 264px; background: var(--sidebar); border-right: 1px solid var(--line);
+  position: sticky; top: 0; align-self: flex-start; height: 100vh; height: 100dvh;
+  overflow-y: auto; overscroll-behavior: contain;
   padding: 16px 12px 12px; display: flex; flex-direction: column; min-height: 100vh;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 6px 9px 21px; font-size: 16px; font-weight: 650; letter-spacing: -.02em; }
