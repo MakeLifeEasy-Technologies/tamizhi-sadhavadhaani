@@ -40,7 +40,14 @@ async function createToken({
 }
 
 function createDatabase() {
-  const state = { users: new Map(), sessions: new Map(), conversations: new Map(), messages: [], apiTokens: new Map() };
+  const state = {
+    users: new Map(),
+    sessions: new Map(),
+    conversations: new Map(),
+    messages: [],
+    apiTokens: new Map(),
+    mediaGenerations: new Map(),
+  };
   const prepare = (sql) => ({
     bind(...values) {
       const statement = { sql: sql.replace(/\s+/g, " ").trim(), values };
@@ -118,6 +125,38 @@ function createDatabase() {
       state.conversations.set(id, { id, user_id, title, created_at, updated_at });
       return { meta: { changes: 1 } };
     }
+    if (sql.startsWith("INSERT INTO media_generations")) {
+      const [id, user_id, conversation_id, kind, prompt, assistant_message_id, created_at, updated_at] = values;
+      state.mediaGenerations.set(id, {
+        id, user_id, conversation_id, kind, prompt, status: "starting",
+        assistant_message_id, created_at, updated_at,
+      });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("UPDATE media_generations SET status = 'completed', object_key = ?, content_type = ?")) {
+      const [object_key, content_type, updated_at, id, user_id] = values;
+      const generation = state.mediaGenerations.get(id);
+      if (generation?.user_id === user_id) Object.assign(generation, { status: "completed", object_key, content_type, updated_at });
+      return { meta: { changes: generation?.user_id === user_id ? 1 : 0 } };
+    }
+    if (sql.startsWith("UPDATE media_generations SET status = 'completed', object_key = ?")) {
+      const [object_key, updated_at, id, user_id] = values;
+      const generation = state.mediaGenerations.get(id);
+      if (generation?.user_id === user_id) Object.assign(generation, { status: "completed", object_key, content_type: "video/mp4", updated_at });
+      return { meta: { changes: generation?.user_id === user_id ? 1 : 0 } };
+    }
+    if (sql.startsWith("UPDATE media_generations SET status = 'failed'")) {
+      const [updated_at, id, user_id] = values;
+      const generation = state.mediaGenerations.get(id);
+      if (generation?.user_id === user_id) Object.assign(generation, { status: "failed", updated_at });
+      return { meta: { changes: generation?.user_id === user_id ? 1 : 0 } };
+    }
+    if (sql.startsWith("UPDATE media_generations SET status = 'queued'")) {
+      const [provider_request_id, updated_at, id, user_id] = values;
+      const generation = state.mediaGenerations.get(id);
+      if (generation?.user_id === user_id) Object.assign(generation, { status: "queued", provider_request_id, updated_at });
+      return { meta: { changes: generation?.user_id === user_id ? 1 : 0 } };
+    }
     if (sql.startsWith("UPDATE conversations SET updated_at")) {
       const [updated_at, id, user_id] = values;
       const conversation = state.conversations.get(id);
@@ -134,9 +173,15 @@ function createDatabase() {
         role: userMessage ? "user" : "assistant",
         content,
         attachments_json: userMessage ? attachmentsOrDate : "[]",
-        created_at: userMessage ? maybeDate : attachmentsOrDate,
+        created_at: values.length === 5 ? attachmentsOrDate : userMessage ? maybeDate : attachmentsOrDate,
       });
       return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("UPDATE messages SET content = ?")) {
+      const [content, id, user_id] = values;
+      const message = state.messages.find((item) => item.id === id && item.user_id === user_id);
+      if (message) message.content = content;
+      return { meta: { changes: message ? 1 : 0 } };
     }
     if (sql.startsWith("DELETE FROM messages")) {
       const [conversation_id, user_id] = values;
@@ -150,12 +195,28 @@ function createDatabase() {
       const [id, user_id] = values;
       const conversation = state.conversations.get(id);
       const deleted = conversation?.user_id === user_id;
-      if (deleted) state.conversations.delete(id);
+      if (deleted) {
+        state.conversations.delete(id);
+        for (const [mediaId, media] of state.mediaGenerations) {
+          if (media.conversation_id === id && media.user_id === user_id) state.mediaGenerations.delete(mediaId);
+        }
+      }
       return { meta: { changes: deleted ? 1 : 0 } };
     }
     throw new Error(`Unsupported test SQL: ${sql}`);
   };
   const first = async ({ sql, values }) => {
+    if (sql.includes("COUNT(*) AS count FROM media_generations")) {
+      return {
+        count: [...state.mediaGenerations.values()].filter(
+          (item) => item.user_id === values[0] && item.created_at > values[1],
+        ).length,
+      };
+    }
+    if (sql.includes("FROM media_generations")) {
+      const generation = state.mediaGenerations.get(values[0]);
+      return generation?.user_id === values[1] ? generation : null;
+    }
     if (sql.includes("COUNT(*) AS count FROM api_tokens")) {
       return { count: [...state.apiTokens.values()].filter((token) => token.user_id === values[0] && !token.revoked_at && token.expires_at > values[1]).length };
     }
@@ -181,6 +242,13 @@ function createDatabase() {
     throw new Error(`Unsupported test SQL: ${sql}`);
   };
   const all = async ({ sql, values }) => {
+    if (sql.includes("FROM media_generations")) {
+      return {
+        results: [...state.mediaGenerations.values()]
+          .filter((item) => item.conversation_id === values[0] && item.user_id === values[1])
+          .map(({ object_key }) => ({ object_key })),
+      };
+    }
     if (sql.includes("FROM api_tokens WHERE user_id = ?")) {
       return { results: [...state.apiTokens.values()].filter((token) => token.user_id === values[0]).slice(-20).reverse() };
     }
@@ -228,15 +296,51 @@ function createModelStream(responses) {
 function createEnvironment(aiResult = "Vanakkam!") {
   const calls = [];
   const assetRequests = [];
+  const mediaObjects = new Map();
   const DB = createDatabase();
+  const MEDIA = {
+    async put(key, value, options = {}) {
+      const bytes = value instanceof Uint8Array
+        ? value
+        : new Uint8Array(await new Response(value).arrayBuffer());
+      mediaObjects.set(key, { bytes, contentType: options.httpMetadata?.contentType });
+    },
+    async get(key, options = {}) {
+      const object = mediaObjects.get(key);
+      if (!object) return null;
+      const rangeHeader = options.range?.get?.("range");
+      const rangeMatch = rangeHeader?.match(/^bytes=(\d+)-(\d*)$/);
+      if (rangeMatch) {
+        const offset = Number(rangeMatch[1]);
+        const end = rangeMatch[2] ? Number(rangeMatch[2]) : object.bytes.length - 1;
+        const length = end - offset + 1;
+        return {
+          body: new Response(object.bytes.slice(offset, end + 1)).body,
+          size: object.bytes.length,
+          range: { offset, length },
+          httpMetadata: { contentType: object.contentType },
+        };
+      }
+      return {
+        body: new Response(object.bytes).body,
+        size: object.bytes.length,
+        httpMetadata: { contentType: object.contentType },
+      };
+    },
+    async delete(keys) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) mediaObjects.delete(key);
+    },
+  };
   return {
     calls,
     assetRequests,
     DB,
+    mediaObjects,
     env: {
       SUPABASE_URL: supabaseUrl,
       SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
       DB,
+      MEDIA,
       AI: {
         async run(model, options) {
           calls.push({ model, options });
@@ -258,6 +362,23 @@ function createEnvironment(aiResult = "Vanakkam!") {
       },
     },
   };
+}
+
+function addTestSession(DB, id = "media-user", sessionId = "media-session") {
+  DB.state.users.set(id, {
+    id,
+    email: `${id}@example.com`,
+    display_name: "Media Test User",
+    created_at: new Date().toISOString(),
+    last_login_at: new Date().toISOString(),
+  });
+  DB.state.sessions.set(sessionId, {
+    id: sessionId,
+    user_id: id,
+    created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  });
+  return `tamizhi_session=${sessionId}`;
 }
 
 async function authRequest(url, init = {}, token) {
@@ -524,6 +645,105 @@ test("rejects blank chat messages before calling Workers AI", async () => {
 
   assert.equal(response.status, 400);
   assert.deepEqual(calls, []);
+});
+
+test("generates and serves private images from R2", async () => {
+  const { env, DB, mediaObjects } = createEnvironment();
+  const cookie = addTestSession(DB);
+  const imageBytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
+  env.AI.run = async (model, options) => {
+    assert.equal(model, "@cf/black-forest-labs/flux-1-schnell");
+    assert.equal(options.prompt, "A sunrise over Chennai");
+    return { image: Buffer.from(imageBytes).toString("base64") };
+  };
+  const response = await worker.fetch(new Request("https://ai.example/api/media/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ type: "image", prompt: "A sunrise over Chennai" }),
+  }), env);
+  const result = await response.json();
+
+  assert.equal(response.status, 201);
+  assert.equal(result.status, "completed");
+  assert.equal(mediaObjects.size, 1);
+  assert.equal(DB.state.mediaGenerations.get(result.id).status, "completed");
+  assert.equal(DB.state.messages.at(-1).content, `[[media:image:${result.id}]]`);
+
+  const asset = await worker.fetch(new Request(`https://ai.example${result.media_url}`, {
+    headers: { Cookie: cookie },
+  }), env);
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(new Uint8Array(await asset.arrayBuffer()), imageBytes);
+
+  const foreignCookie = addTestSession(DB, "other-media-user", "other-media-session");
+  const privateAsset = await worker.fetch(new Request(`https://ai.example${result.media_url}`, {
+    headers: { Cookie: foreignCookie },
+  }), env);
+  assert.equal(privateAsset.status, 404);
+});
+
+test("queues video generations and stores completed videos in R2", async () => {
+  const { env, DB, mediaObjects } = createEnvironment();
+  const cookie = addTestSession(DB, "video-user", "video-session");
+  env.FAL_KEY = "test-key";
+  const originalTestFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === "queue.fal.run" && init?.method === "POST") {
+      return Response.json({ request_id: "fal-request-1" });
+    }
+    if (url.hostname === "queue.fal.run" && url.pathname.endsWith("/status")) {
+      return Response.json({ status: "COMPLETED" });
+    }
+    if (url.hostname === "queue.fal.run") {
+      return Response.json({ video: { url: "https://v3.fal.media/video.mp4" } });
+    }
+    if (url.hostname === "v3.fal.media") {
+      return new Response(Uint8Array.from([0, 0, 0, 1]), {
+        headers: { "Content-Type": "video/mp4" },
+      });
+    }
+    return originalTestFetch(input, init);
+  };
+
+  try {
+    const queuedResponse = await worker.fetch(new Request("https://ai.example/api/media/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ type: "video", prompt: "A calm ocean at sunset" }),
+    }), env);
+    const queued = await queuedResponse.json();
+    assert.equal(queuedResponse.status, 202);
+    assert.equal(queued.status, "queued");
+    assert.equal(DB.state.mediaGenerations.get(queued.id).provider_request_id, "fal-request-1");
+
+    const completedResponse = await worker.fetch(new Request(
+      `https://ai.example/api/media/jobs/${queued.id}`,
+      { headers: { Cookie: cookie } },
+    ), env);
+    const completed = await completedResponse.json();
+    assert.equal(completedResponse.status, 200);
+    assert.equal(completed.status, "completed");
+    assert.equal(mediaObjects.size, 1);
+    assert.equal(DB.state.messages.at(-1).content, `[[media:video:${queued.id}]]`);
+
+    const asset = await worker.fetch(new Request(`https://ai.example${completed.media_url}`, {
+      headers: { Cookie: cookie },
+    }), env);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get("content-type"), "video/mp4");
+    assert.deepEqual(new Uint8Array(await asset.arrayBuffer()), Uint8Array.from([0, 0, 0, 1]));
+
+    const partial = await worker.fetch(new Request(`https://ai.example${completed.media_url}`, {
+      headers: { Cookie: cookie, Range: "bytes=0-1" },
+    }), env);
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get("content-range"), "bytes 0-1/4");
+    assert.deepEqual(new Uint8Array(await partial.arrayBuffer()), Uint8Array.from([0, 0]));
+  } finally {
+    globalThis.fetch = originalTestFetch;
+  }
 });
 
 test("creates an expiring API token and serves an authenticated completion", async () => {

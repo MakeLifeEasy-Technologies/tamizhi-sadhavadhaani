@@ -45,7 +45,7 @@ This proxy setup uses the identity provider for account management and adds a tr
 
 For agent integrations, create a time-limited bearer token in the account profile and use the OpenAI-compatible API described in [API access for other agents](api-access.md). Apply the latest D1 migrations before deploying so the API token table exists.
 
-This deployment serves the existing UI as static Worker assets and calls Cloudflare Workers AI for inference. It avoids Containers, Docker, R2, and the Workers Paid plan. Workers AI includes 10,000 Neurons per day on the free plan; requests can fail until the daily reset after that allowance is exhausted. The hosted version uses a separate chat model from the local GGUF model.
+This deployment serves the existing UI as static Worker assets and calls Cloudflare Workers AI for inference. Chat-only use avoids Containers and Docker; media generation adds an R2 bucket for durable files. Workers AI includes 10,000 Neurons per day on the free plan; requests can fail until the daily reset after that allowance is exhausted. The hosted version uses a separate chat model from the local GGUF model.
 
 Every visitor must create an account or sign in before accessing chat. The home page displays the D1 email/password sign-in and sign-up screen, and the Worker requires a valid D1 session cookie on chat, profile, and conversation APIs. Guest chat is disabled at both the UI and API layers. D1 stores users, sessions, password reset tokens, and user-scoped conversations. Password recovery mail uses Resend; set `RESEND_API_KEY` as a Worker secret and configure `RESEND_FROM` for a verified sender.
 
@@ -61,6 +61,19 @@ npm run deploy:cloudflare
 The `tamizhi-ai` D1 migration creates the `users`, `conversations`, and `messages` tables. `wrangler.jsonc` binds the Worker to the custom domain, static assets, Workers AI, and D1. The deploy script builds the Supabase browser client, document parsers, and the PDF.js worker before publishing. Keep the existing Cloudflare Access application enabled while configuring Supabase and validating the deployed sign-up, confirmation, login, reset, chat persistence, and account isolation. Remove the Access application only after these checks pass; then verify the hostname opens the Tamizhi sign-in page directly.
 
 The hosted UI extracts PDF, DOCX, TXT, Markdown, HTML, CSV, RTF, XLSX, and PPTX files in the browser, with a 10 MB per-file limit, up to three files per message, and 20,000 extracted characters per file. Original files are not uploaded or stored. Extracted text is sent to Workers AI for the current request; D1 stores only attachment names alongside the chat message, not extracted document contents. Model training is unavailable in this hosted version. Workers AI free-plan usage limits still apply.
+
+The hosted chat also has image and video generation modes. Workers AI uses `@cf/black-forest-labs/flux-1-schnell` for images; fal.ai's Kling 2.5 Turbo model handles queued text-to-video requests. These are separate hosted generation models, not the chat model or the local training checkpoint. Usage is billed by the respective providers; R2 storage and operations may also incur charges. Media requests are limited to five per account per hour, and prompts are limited to 2,000 characters.
+
+Create the configured private R2 bucket once, set the fal.ai key as a Worker secret, then apply migrations and deploy:
+
+```bash
+npx wrangler r2 bucket create tamizhi-ai-media
+npx wrangler secret put FAL_KEY
+npm run migrate:cloudflare
+npm run deploy:cloudflare
+```
+
+The bucket stores generated files privately; the Worker streams them only to the signed-in owner. D1 stores media job state and associates generated files with chat history. Deleting a conversation also removes its stored media. The image option requires the R2 bucket; the video option also requires `FAL_KEY`. Do not add provider credentials to `wrangler.jsonc` or source files.
 
 ## Ubuntu VPS with Cloudflare Tunnel
 

@@ -123,6 +123,10 @@ function enterApp(user, mode, previousMode = authMode) {
     welcome.classList.remove('hidden');
   }
   authMode = mode;
+  const generationMode = $('#generation-mode');
+  generationMode.classList.toggle('hidden', !(hostedMode && mode === 'd1'));
+  generationMode.value = 'chat';
+  updateGenerationMode();
   document.body.classList.add('signed-in');
   document.body.classList.remove('auth-open');
   const isGuest = mode === 'worker';
@@ -381,13 +385,76 @@ function setView(view) {
   updateConversationDownloadButton();
 }
 
+function showGeneratedMedia(bubble, type, id) {
+  const url = `/api/media/${encodeURIComponent(id)}`;
+  const caption = document.createElement('p');
+  caption.textContent = type === 'image' ? 'Generated image' : 'Generated video';
+  bubble.replaceChildren(caption);
+  if (type === 'image') {
+    const image = document.createElement('img');
+    image.className = 'generated-media';
+    image.alt = 'AI-generated image';
+    image.src = url;
+    bubble.append(image);
+  } else {
+    const video = document.createElement('video');
+    video.className = 'generated-media';
+    video.controls = true;
+    video.preload = 'metadata';
+    video.src = url;
+    bubble.append(video);
+  }
+  const link = document.createElement('a');
+  link.className = 'generated-media-link';
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open or download';
+  bubble.append(link);
+}
+
+async function watchMediaGeneration(id, bubble) {
+  try {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 3000));
+      const response = await apiFetch(`/api/media/jobs/${encodeURIComponent(id)}`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || 'Could not check the video job.');
+      if (result.status === 'completed') {
+        showGeneratedMedia(bubble, result.type, result.id);
+        updateConversationDownloadButton();
+        return;
+      }
+      if (result.status === 'failed') {
+        bubble.textContent = 'Video generation failed. Please try again.';
+        updateConversationDownloadButton();
+        return;
+      }
+    }
+    bubble.textContent = 'Video is still generating. Reopen this conversation to check again.';
+  } catch (error) {
+    bubble.textContent = `Video status check failed: ${error.message}`;
+    notify(error.message);
+  }
+}
+
 function addMessage(role, text) {
   welcome.classList.add('hidden');
   const row = document.createElement('div');
   row.className = `message ${role}`;
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
-  bubble.textContent = text;
+  const mediaMatch = role === 'assistant'
+    ? text.match(/^\[\[media:(pending|image|video):([0-9a-f-]{36})\]\]$/i)
+    : null;
+  if (mediaMatch?.[1] === 'pending') {
+    bubble.textContent = 'Video is generating…';
+    void watchMediaGeneration(mediaMatch[2], bubble);
+  } else if (mediaMatch) {
+    showGeneratedMedia(bubble, mediaMatch[1], mediaMatch[2]);
+  } else {
+    bubble.textContent = text;
+  }
   row.append(bubble);
   conversation.append(row);
   conversation.scrollTop = conversation.scrollHeight;
@@ -431,7 +498,7 @@ function downloadConversation() {
 function renderAttachments() {
   const list = $('#attachment-list');
   list.replaceChildren();
-  list.classList.toggle('hidden', !attachedDocuments.length);
+  list.classList.toggle('hidden', !attachedDocuments.length || $('#generation-mode').value !== 'chat');
   attachedDocuments.forEach((attachedDocument, index) => {
     const chip = document.createElement('div');
     chip.className = 'attachment-chip';
@@ -503,6 +570,11 @@ async function uploadDocuments(files) {
 async function sendMessage(text) {
   const message = text.trim();
   if (!message) return;
+  const generationType = $('#generation-mode').value;
+  if (generationType !== 'chat') {
+    await generateMedia(message, generationType);
+    return;
+  }
   const documents = attachedDocuments.slice();
   const visibleMessage = documents.length
     ? `${message}\n\nAttached: ${documents.map((document) => document.name).join(', ')}`
@@ -617,10 +689,71 @@ async function sendMessage(text) {
   }
 }
 
+async function generateMedia(prompt, type) {
+  if (hostedMode && authMode !== 'd1') {
+    notify('Sign in to generate media.');
+    return;
+  }
+  if (attachedDocuments.length) {
+    notify('Remove attached documents before generating media.');
+    return;
+  }
+  input.value = '';
+  input.style.height = 'auto';
+  sendButton.disabled = true;
+  addMessage('user', `Create ${type}: ${prompt}`);
+  const responseBubble = addMessage(
+    'assistant',
+    type === 'image' ? 'Generating image…' : 'Submitting video request…',
+  );
+  try {
+    const response = await apiFetch('/api/media/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type,
+        prompt,
+        conversation_id: activeConversationId,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || 'Media generation failed.');
+    activeConversationId = result.conversation_id;
+    if (result.status === 'completed') {
+      showGeneratedMedia(responseBubble, result.type, result.id);
+    } else {
+      responseBubble.textContent = 'Video is generating…';
+      void watchMediaGeneration(result.id, responseBubble);
+    }
+    updateConversationDownloadButton();
+    await refreshConversations();
+  } catch (error) {
+    responseBubble.textContent = error.message;
+    notify(error.message);
+  } finally {
+    sendButton.disabled = false;
+    input.focus();
+  }
+}
+
+function updateGenerationMode() {
+  const mode = $('#generation-mode').value;
+  $('#attach-button').classList.toggle('hidden', mode !== 'chat');
+  $('#attachment-list').classList.toggle('hidden', mode !== 'chat' || !attachedDocuments.length);
+  $('#composer-hint').textContent = mode === 'chat'
+    ? 'Tamil or English · Enter to send'
+    : 'Describe what you want to generate · Enter to send';
+  input.placeholder = mode === 'image'
+    ? 'Describe the image you want…'
+    : mode === 'video' ? 'Describe the video you want…' : 'Message in Tamil, English, or Tanglish…';
+}
+
 async function refreshStatus() {
   try {
     const response = await apiFetch('/api/status');
     const status = await response.json();
+    $('#generation-mode').querySelector('[value="image"]').disabled = !status.image_generation_enabled;
+    $('#generation-mode').querySelector('[value="video"]').disabled = !status.video_generation_enabled;
     $('#model-dot').classList.toggle('ready', status.chat_model_available);
     $('#model-label').textContent = `Tamizhi AI · ${status.chat_model_available ? 'ready' : 'offline'}`;
     $('#data-state').textContent = status.training_data_ready ? 'Ready' : 'Missing';
@@ -775,6 +908,7 @@ $('#chat-form').addEventListener('submit', (event) => {
   event.preventDefault();
   sendMessage(input.value);
 });
+$('#generation-mode').addEventListener('change', updateGenerationMode);
 input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();

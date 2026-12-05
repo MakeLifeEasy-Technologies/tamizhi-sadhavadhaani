@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tamizhi · Tamil text workspace</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11">
+  <link rel="stylesheet" href="/static/styles.css?v=12">
 </head>
 <body>
   <main class="auth-screen" id="auth-screen">
@@ -68,7 +68,7 @@
             <div class="welcome-symbol">த</div>
             <p class="eyebrow">YOUR TAMIL AI WORKSPACE</p>
             <h1>வணக்கம். <span>How can I help?</span></h1>
-            <p class="welcome-copy">Chat in Tamil, English, or Tanglish. Ask for transliteration between Tamil script and Tanglish, and continue conversations from the history panel.</p>
+            <p class="welcome-copy">Chat in Tamil, English, or Tanglish, or choose Image and Video modes in the composer to create media. Continue conversations from the history panel.</p>
             <div class="suggestions">
               <button class="suggestion" data-prompt="Vanakkam! Tamil la pesalama?">Vanakkam! Tamil la pesalama?<small>Try a Tanglish prompt</small></button>
               <button class="suggestion" data-prompt="இந்த வாக்கியத்தை Tanglish-ல் எழுதவும்: வணக்கம், எப்படி இருக்கிறீர்கள்?">இந்த வாக்கியத்தை Tanglish-ல் எழுதவும்<small>Try transliteration</small></button>
@@ -79,7 +79,7 @@
           <form class="composer" id="chat-form">
             <div class="attachment-list hidden" id="attachment-list" aria-live="polite"></div>
             <textarea id="message-input" rows="1" placeholder="Message in Tamil, English, or Tanglish…" aria-label="Message"></textarea>
-            <div class="composer-bottom"><div class="composer-tools"><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
+            <div class="composer-bottom"><div class="composer-tools"><select class="generation-mode hidden" id="generation-mode" aria-label="Choose generation mode"><option value="chat">Chat</option><option value="image" disabled>Image</option><option value="video" disabled>Video</option></select><button class="attach-button" id="attach-button" type="button" aria-label="Attach documents" title="Attach documents">＋ <span>Attach</span></button><span class="composer-hint" id="composer-hint">Tamil or English · Enter to send</span></div><input id="document-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,.csv,.rtf,.xlsx,.pptx" multiple hidden><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
           </form>
           <p class="disclaimer">AI responses can be wrong. Verify important information.</p>
         </div>
@@ -139,6 +139,6 @@
     </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>
