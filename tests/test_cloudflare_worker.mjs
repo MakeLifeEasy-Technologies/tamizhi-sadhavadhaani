@@ -688,15 +688,21 @@ test("queues video generations and stores completed videos in R2", async () => {
   const cookie = addTestSession(DB, "video-user", "video-session");
   env.FAL_KEY = "test-key";
   const originalTestFetch = globalThis.fetch;
+  let submittedVideoRequest;
+  let statusRequestPath;
+  let resultRequestPath;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input);
     if (url.hostname === "queue.fal.run" && init?.method === "POST") {
+      submittedVideoRequest = { path: url.pathname, body: JSON.parse(init.body) };
       return Response.json({ request_id: "fal-request-1" });
     }
     if (url.hostname === "queue.fal.run" && url.pathname.endsWith("/status")) {
+      statusRequestPath = url.pathname;
       return Response.json({ status: "COMPLETED" });
     }
     if (url.hostname === "queue.fal.run") {
+      resultRequestPath = url.pathname;
       return Response.json({ video: { url: "https://v3.fal.media/video.mp4" } });
     }
     if (url.hostname === "v3.fal.media") {
@@ -717,6 +723,10 @@ test("queues video generations and stores completed videos in R2", async () => {
     assert.equal(queuedResponse.status, 202);
     assert.equal(queued.status, "queued");
     assert.equal(DB.state.mediaGenerations.get(queued.id).provider_request_id, "fal-request-1");
+    assert.deepEqual(submittedVideoRequest, {
+      path: "/fal-ai/kling-video/v2.5-turbo/pro/text-to-video",
+      body: { prompt: "A calm ocean at sunset", duration: "10", aspect_ratio: "16:9" },
+    });
 
     const completedResponse = await worker.fetch(new Request(
       `https://ai.example/api/media/jobs/${queued.id}`,
@@ -725,6 +735,8 @@ test("queues video generations and stores completed videos in R2", async () => {
     const completed = await completedResponse.json();
     assert.equal(completedResponse.status, 200);
     assert.equal(completed.status, "completed");
+    assert.equal(statusRequestPath, "/fal-ai/kling-video/requests/fal-request-1/status");
+    assert.equal(resultRequestPath, "/fal-ai/kling-video/requests/fal-request-1");
     assert.equal(mediaObjects.size, 1);
     assert.equal(DB.state.messages.at(-1).content, `[[media:video:${queued.id}]]`);
 
@@ -741,6 +753,35 @@ test("queues video generations and stores completed videos in R2", async () => {
     assert.equal(partial.status, 206);
     assert.equal(partial.headers.get("content-range"), "bytes 0-1/4");
     assert.deepEqual(new Uint8Array(await partial.arrayBuffer()), Uint8Array.from([0, 0]));
+  } finally {
+    globalThis.fetch = originalTestFetch;
+  }
+});
+
+test("reports provider access errors when fal.ai rejects a video request", async () => {
+  const { env, DB } = createEnvironment();
+  const cookie = addTestSession(DB, "video-user", "video-session");
+  env.FAL_KEY = "test-key";
+  const originalTestFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === "queue.fal.run" && init?.method === "POST") {
+      return Response.json({ detail: "Forbidden" }, { status: 403 });
+    }
+    return originalTestFetch(input, init);
+  };
+
+  try {
+    const response = await worker.fetch(new Request("https://ai.example/api/media/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ type: "video", prompt: "A calm ocean at sunset" }),
+    }), env);
+    const result = await response.json();
+
+    assert.equal(response.status, 502);
+    assert.match(result.detail, /API key permissions and available credits/);
+    assert.equal([...DB.state.mediaGenerations.values()][0].status, "failed");
   } finally {
     globalThis.fetch = originalTestFetch;
   }

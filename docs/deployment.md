@@ -62,7 +62,7 @@ The `tamizhi-ai` D1 migration creates the `users`, `conversations`, and `message
 
 The hosted UI extracts PDF, DOCX, TXT, Markdown, HTML, CSV, RTF, XLSX, and PPTX files in the browser, with a 10 MB per-file limit, up to three files per message, and 20,000 extracted characters per file. Original files are not uploaded or stored. Extracted text is sent to Workers AI for the current request; D1 stores only attachment names alongside the chat message, not extracted document contents. Model training is unavailable in this hosted version. Workers AI free-plan usage limits still apply.
 
-The hosted chat also has image and video generation modes. Workers AI uses `@cf/black-forest-labs/flux-1-schnell` for images; fal.ai's Kling 2.5 Turbo model handles queued text-to-video requests. These are separate hosted generation models, not the chat model or the local training checkpoint. Usage is billed by the respective providers; R2 storage and operations may also incur charges. Media requests are limited to five per account per hour, and prompts are limited to 2,000 characters.
+The hosted chat also has image and video generation modes. Workers AI uses `@cf/black-forest-labs/flux-1-schnell` for images; fal.ai's Kling 2.5 Turbo model handles queued 10-second text-to-video requests. These are separate hosted generation models, not the chat model or the local training checkpoint. Usage is billed by the respective providers; R2 storage and operations may also incur charges. Media requests are limited to five per account per hour, and prompts are limited to 2,000 characters.
 
 Create the configured private R2 bucket once, set the fal.ai key as a Worker secret, then apply migrations and deploy:
 

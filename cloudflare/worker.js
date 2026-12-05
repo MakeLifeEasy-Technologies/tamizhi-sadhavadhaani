@@ -2,6 +2,7 @@ const MODEL = "@cf/qwen/qwen3.8-27b";
 const EMBEDDING_MODEL = "@cf/baai/bge-m3";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const VIDEO_MODEL = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video";
+const VIDEO_QUEUE_APP = "fal-ai/kling-video";
 const MAX_MESSAGE_LENGTH = 8_000;
 const MAX_DOCUMENTS = 3;
 const MAX_DOCUMENT_LENGTH = 20_000;
@@ -475,12 +476,19 @@ async function createMediaGeneration(request, env, user) {
         Authorization: `Key ${env.FAL_KEY}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ prompt, duration: "5", aspect_ratio: "16:9" }),
+      body: JSON.stringify({ prompt, duration: "10", aspect_ratio: "16:9" }),
     });
     if (!response.ok) {
       console.error("fal.ai video submission failed", response.status);
       await markMediaFailed(env, user.id, id, assistantMessageId, "Video generation failed. Please try again.");
-      return jsonResponse({ detail: "The video provider could not accept this request. Please try again." }, 502);
+      const detail = response.status === 401 || response.status === 403 || response.status === 402
+        ? "fal.ai rejected the request. Check the API key permissions and available credits."
+        : response.status === 422
+          ? "fal.ai rejected the video settings. Please try again with a different prompt."
+          : response.status === 429
+            ? "fal.ai usage is currently rate-limited. Please try again later."
+            : `fal.ai could not accept the request (HTTP ${response.status}). Please try again later.`;
+      return jsonResponse({ detail }, 502);
     }
     const result = await response.json();
     if (typeof result?.request_id !== "string" || !result.request_id) {
@@ -526,7 +534,7 @@ async function checkMediaGeneration(env, user, id) {
     return jsonResponse({ id, type: generation.kind, status: "queued" });
   }
 
-  const statusUrl = `https://queue.fal.run/${VIDEO_MODEL}/requests/${encodeURIComponent(generation.provider_request_id)}/status`;
+  const statusUrl = `https://queue.fal.run/${VIDEO_QUEUE_APP}/requests/${encodeURIComponent(generation.provider_request_id)}/status`;
   const statusResponse = await fetch(statusUrl, {
     headers: { Authorization: `Key ${env.FAL_KEY}` },
   });
@@ -547,7 +555,7 @@ async function checkMediaGeneration(env, user, id) {
   }
 
   const resultResponse = await fetch(
-    `https://queue.fal.run/${VIDEO_MODEL}/requests/${encodeURIComponent(generation.provider_request_id)}`,
+    `https://queue.fal.run/${VIDEO_QUEUE_APP}/requests/${encodeURIComponent(generation.provider_request_id)}`,
     { headers: { Authorization: `Key ${env.FAL_KEY}` } },
   );
   if (!resultResponse.ok) {
