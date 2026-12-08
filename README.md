@@ -115,3 +115,23 @@ src/tamizhi_llm/
 6. Scale deliberately: gradient accumulation and mixed precision first, then distributed data parallel when multiple GPUs are available.
 
 See [docs/data.md](docs/data.md), [docs/training.md](docs/training.md), and [docs/scaling.md](docs/scaling.md).
+
+
+We **didn’t upload any GGUF model weights to Cloudflare**.
+
+- The Cloudflare deploy publishes the Worker code and website assets—not the files in your local `models/` folder.
+- Hosted chat calls Cloudflare Workers AI through the Worker’s AI binding. Cloudflare runs its managed `@cf/qwen/qwen3.8-27b` model; its weights are hosted by Cloudflare, not by this project.
+- Your local `Qwen3-8B-Q4_K_M.gguf` is separate and is **not** what powers hosted chat. The coder GGUF we downloaded is also only on this computer.
+- Hosted images use Cloudflare’s managed FLUX model. Video was routed through fal.ai’s Kling service; the `FAL_KEY` is a credential, not model weights.
+- The local training feature does not automatically fine-tune either hosted model.
+
+I haven’t changed the code or removed the fal.ai integration yet; I was checking how these pieces are connected.
+
+
+You *could* store model files in **R2**, but storage is not inference:
+
+- **R2** can hold a GGUF file. A Worker can fetch objects from R2, but it does not provide the runtime, memory, or compute needed to load and run that model. Uploading the weights there would not make hosted chat use them.
+- **D1** is for structured application data, not multi-gigabyte model files.
+- **Supabase vector storage** stores embeddings for search. That supports RAG—finding relevant passages and adding them to a model’s prompt—but it does not store or run model weights, and it does not fine-tune the model.
+
+To run your own weights for hosted users, you need a machine or service that can load the model and expose an inference API. R2 could store the weights for that service to download, but it cannot replace the service. With no hosting budget, the practical option is running the model locally on your Mac; that would be separate from the Cloudflare-hosted app unless the Mac is kept online and securely connected to it.
